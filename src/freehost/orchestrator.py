@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import logging
+import os
+from pathlib import Path
+import secrets
+import shlex
+import tempfile
+import time
+
+from .colab import ColabCLI, Hardware, Session
+from .config import Settings
+from .errors import ColabNotInstalled, FreeHostError, RuntimeUnavailable, TunnelError
+from .remote import RemoteInference
+from .tunnel import SSHTunnel
+
+REMOTE_DIR = "/content/freehost"
+AGENT_NAME = "remote_agent.py"
+ENV_NAME = "env"
+LOG_NAME = "server.log"
+
+_BOOTSTRAP = """set -eu
+mkdir -p /content/freehost
+chmod 700 /content/freehost
+chmod 600 /content/freehost/env
+cd /content/freehost
+pkill -f '[r]emote_agent.py' >/dev/null 2>&1 || true
+if ! python3 -c 'import fastapi, uvicorn, transformers, torch' >/dev/null 2>&1; then
+  echo FREEHOST_BOOTSTRAP=installing
+  python3 -m pip install -q --no-input fastapi uvicorn 'transformers>=4.45,<6'
+fi
+set -a
+. /content/freehost/env
+set +a
+nohup python3 remote_agent.py >> /content/freehost/server.log 2>&1 &
+echo FREEHOST_PID=$!
+"""
+
+
+@dataclass
+class Deployment:
+    session: Session
+    hardware: Hardware
+    tunnel: SSHTunnel
+    remote: RemoteInference
+    token: str = ""
+
+
+class ColabOrchestrator:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        colab: ColabCLI | None = None,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        self.settings = settings
+        self.colab = colab or ColabCLI(settings.colab_bin)
+        self.log = logger or logging.getLogger("freehost")
+        self.deployment: Deployment | None = None
+        self._token = ""
+
+    async def start(self) -> Deployment:
+        version = await asyncio.to_thread(self.colab.require_installed)
+        self.log.info("Colab CLI %s detected", version)
+        await asyncio.to_thread(self.colab.auth_state)
+        session = await asyncio.to_thread(
+            self.colab.ensure_session,
+            self.settings.colab_session,
+            self.settings.colab_gpu,
+        )
+        self.log.info(
+            "Colab session %s %s",
+            session.name,
+            "reused" if session.reused else "created",
+        )
+        hardware = await asyncio.to_thread(self.colab.hardware, session.name)
+        if hardware.gpu_name:
+            self.log.info(
+                "Remote GPU: %s (%s MiB VRAM)", hardware.gpu_name, hardware.vram_total_mb
+            )
+        else:
+            self.log.warning("No GPU is visible on the Colab runtime; inference will be slow")
+
+        self._token = secrets.token_urlsafe(32)
+        await asyncio.to_thread(self._upload, session.name, self._token)
+
+        tunnel = SSHTunnel(
+            session=session.name,
+            local_port=self.settings.remote_port,
+            remote_port=self.settings.remote_port,
+            ssh_key=self.settings.resolved_ssh_key(),
+            colab_bin=self.settings.colab_bin,
+        )
+        await asyncio.to_thread(tunnel.start)
+        await asyncio.to_thread(tunnel.wait_for_port, 30.0)
+
+        remote = RemoteInference(
+            base_url=f"http://127.0.0.1:{self.settings.remote_port}",
+            token=self._token,
+            model=self.settings.model,
+            model_id=self.settings.model_id,
+            timeout=self.settings.request_timeout,
+        )
+        try:
+            await asyncio.to_thread(self._launch_agent, session.name)
+            await self._wait_ready(remote, self.settings.boot_timeout)
+        except Exception:
+            await asyncio.to_thread(self._diagnose, session.name)
+            await remote.close()
+            await asyncio.to_thread(tunnel.stop)
+            raise
+
+        self.deployment = Deployment(
+            session=session,
+            hardware=hardware,
+            tunnel=tunnel,
+            remote=remote,
+            token=self._token,
+        )
+        return self.deployment
+
+    def _upload(self, session: str, token: str) -> None:
+        agent = Path(__file__).with_name(AGENT_NAME)
+        if not agent.exists():
+            raise RuntimeUnavailable("remote inference agent is missing from the installation")
+        self.colab.upload(session, str(agent), f"{REMOTE_DIR}/{AGENT_NAME}")
+
+        values = {
+            "FREEHOST_MODEL": self.settings.model,
+            "FREEHOST_INFERENCE_TOKEN": token,
+            "FREEHOST_REMOTE_PORT": str(self.settings.remote_port),
+            "HF_HOME": f"{REMOTE_DIR}/hf",
+            "PYTHONUNBUFFERED": "1",
+        }
+        descriptor, path = tempfile.mkstemp(prefix="freehost-env-", suffix=".sh")
+        try:
+            try:
+                os.fchmod(descriptor, 0o600)
+            except (AttributeError, OSError):
+                pass
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                for key, value in values.items():
+                    handle.write(f"{key}={shlex.quote(value)}\n")
+            self.colab.upload(session, path, f"{REMOTE_DIR}/{ENV_NAME}")
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    def _launch_agent(self, session: str) -> None:
+        result = self.colab.exec_shell(session, _BOOTSTRAP, timeout=300.0)
+        marker = "FREEHOST_PID="
+        if marker not in result.stdout:
+            raise RuntimeUnavailable(
+                "remote agent did not report a process id; check the Colab session"
+            )
+
+    async def _wait_ready(self, remote: RemoteInference, timeout: float) -> dict:
+        deadline = time.monotonic() + timeout
+        last = "no response"
+        while time.monotonic() < deadline:
+            try:
+                state = await remote.health()
+            except TunnelError as exc:
+                last = str(exc)
+            except FreeHostError as exc:
+                last = str(exc)
+            else:
+                status = state.get("status")
+                if status == "ready":
+                    self.log.info(
+                        "Remote model ready: %s on %s in %ss",
+                        state.get("model"),
+                        state.get("device"),
+                        state.get("model_load_s"),
+                    )
+                    return state
+                if status == "error":
+                    raise RuntimeUnavailable(
+                        f"remote model failed to load: {state.get('error')}"
+                    )
+                last = str(status or "unknown")
+            await asyncio.sleep(2.0)
+        raise RuntimeUnavailable(
+            f"remote inference did not become ready within {timeout:.0f}s ({last})"
+        )
+
+    def _diagnose(self, session: str) -> None:
+        try:
+            result = self.colab.exec_shell(
+                session, f"tail -n 40 {REMOTE_DIR}/{LOG_NAME}", timeout=30.0
+            )
+        except FreeHostError as exc:
+            self.log.warning("remote diagnostics unavailable: %s", exc)
+            return
+        output = (result.stdout or "").strip()
+        if output:
+            self.log.warning("remote agent log tail:\n%s", output[-2000:])
+
+    async def ensure_ready(self) -> Deployment:
+        deployment = self.deployment
+        if deployment is None:
+            raise RuntimeUnavailable("Colab runtime is not provisioned")
+        try:
+            state = await deployment.remote.health()
+            if state.get("status") == "ready":
+                return deployment
+        except FreeHostError:
+            pass
+
+        self.log.warning("remote health check failed; restarting the SSH tunnel")
+        await asyncio.to_thread(deployment.tunnel.stop)
+        await asyncio.to_thread(deployment.tunnel.start)
+        await asyncio.to_thread(deployment.tunnel.wait_for_port, 30.0)
+        try:
+            await self._wait_ready(deployment.remote, 60.0)
+        except FreeHostError as exc:
+            await asyncio.to_thread(self._diagnose, deployment.session.name)
+            raise RuntimeUnavailable(
+                "remote runtime was lost and could not be recovered. "
+                "Restart FreeHost to reprovision the Colab session. "
+                f"Details: {exc}"
+            ) from exc
+        return deployment
+
+    async def stop(self, *, stop_session: bool = False) -> None:
+        deployment = self.deployment
+        self.deployment = None
+        if deployment is not None:
+            await deployment.remote.close()
+            await asyncio.to_thread(deployment.tunnel.stop)
+        if stop_session:
+            try:
+                await asyncio.to_thread(self.colab.stop, self.settings.colab_session)
+            except ColabNotInstalled:
+                pass
+
+
+class RuntimeManager:
+    """Owns background provisioning so the local API can start immediately."""
+
+    def __init__(self, settings: Settings, *, logger: logging.Logger | None = None) -> None:
+        self.settings = settings
+        self.log = logger or logging.getLogger("freehost")
+        self.orchestrator = ColabOrchestrator(settings, logger=self.log)
+        self.runtime: RemoteInference | None = None
+        self.status = "idle"
+        self.error: str | None = None
+        self.state: dict = {}
+        self._task: asyncio.Task | None = None
+
+    def start_background(self) -> None:
+        self.status = "starting"
+        self._task = asyncio.create_task(self._initialize())
+
+    async def _initialize(self) -> None:
+        try:
+            deployment = await self.orchestrator.start()
+            self.runtime = deployment.remote
+            self.state = {
+                "hardware": deployment.hardware.as_dict(),
+                "session": deployment.session.name,
+                "model": self.settings.model,
+            }
+            self.status = "ready"
+        except FreeHostError as exc:
+            self.error = str(exc)
+            self.status = "error"
+            self.log.error("Colab provisioning failed: %s", exc)
+        except Exception as exc:  # keep the API alive and expose a safe error
+            self.error = f"{type(exc).__name__}: {exc}"
+            self.status = "error"
+            self.log.exception("unexpected Colab provisioning failure")
+
+    async def ensure_ready(self) -> RemoteInference:
+        if self.status == "starting":
+            raise RuntimeUnavailable(
+                "Colab runtime is still provisioning; check /health and retry"
+            )
+        if self.status == "error":
+            raise RuntimeUnavailable(self.error or "Colab runtime failed to start")
+        if self.runtime is None:
+            raise RuntimeUnavailable("Colab runtime is not available")
+        await self.orchestrator.ensure_ready()
+        return self.runtime
+
+    async def close(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+        await self.orchestrator.stop()
