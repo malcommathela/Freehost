@@ -1,72 +1,198 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
 import json
+import logging
 import time
 import uuid
-from typing import Any
+from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from .runtime import MockRuntime
+from .config import Settings
+from .errors import (
+    ColabAuthRequired,
+    ColabNotInstalled,
+    ColabQuotaExceeded,
+    FreeHostError,
+    RemoteInferenceError,
+    RuntimeUnavailable,
+    TunnelError,
+)
+from .orchestrator import RuntimeManager
+from .runtime import MockRuntime, Runtime
+
+log = logging.getLogger("freehost")
 
 
 class Message(BaseModel):
+    model_config = ConfigDict(extra="allow")
     role: str
-    content: str
+    content: Any = None
 
 
 class ChatRequest(BaseModel):
-    model: str = "freehost-mock"
+    model_config = ConfigDict(extra="allow")
+    model: str | None = None
     messages: list[Message] = Field(min_length=1)
     stream: bool = False
     temperature: float | None = None
     max_tokens: int | None = None
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="FreeHost", version="0.1.0")
-    runtime = MockRuntime()
+class AnthropicMessage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    role: str
+    content: Any = None
+
+
+class AnthropicRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    model: str | None = None
+    messages: list[AnthropicMessage] = Field(min_length=1)
+    system: Any = None
+    max_tokens: int = 1024
+    temperature: float | None = None
+    top_p: float | None = None
+    stop_sequences: list[str] | None = None
+    stream: bool = False
+    tools: list[dict[str, Any]] | None = None
+
+
+def flatten_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        return "\n".join(parts)
+    return ""
+
+
+def sse_event(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def sse_data(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _http_error(exc: FreeHostError) -> HTTPException:
+    if isinstance(exc, RemoteInferenceError) and exc.status_code in (400, 404, 422):
+        return HTTPException(status_code=exc.status_code, detail=str(exc))
+    if isinstance(exc, (RuntimeUnavailable, ColabAuthRequired, ColabNotInstalled, ColabQuotaExceeded)):
+        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, TunnelError):
+        return HTTPException(status_code=502, detail=str(exc))
+    return HTTPException(status_code=502, detail=str(exc))
+
+
+def create_app(
+    settings: Settings | None = None,
+    runtime: Runtime | None = None,
+) -> FastAPI:
+    settings = settings or Settings.from_env()
+    mock = runtime or (MockRuntime() if settings.runtime == "mock" else None)
+    manager = RuntimeManager(settings) if mock is None else None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if manager is not None:
+            manager.start_background()
+        try:
+            yield
+        finally:
+            if manager is not None:
+                await manager.close()
+            elif mock is not None and hasattr(mock, "close"):
+                await mock.close()
+
+    app = FastAPI(title="FreeHost", version="0.2.0", lifespan=lifespan)
+
+    async def active_runtime() -> Runtime:
+        if manager is not None:
+            return await manager.ensure_ready()
+        assert mock is not None
+        return mock
+
+    def model_id() -> str:
+        return settings.model_id if manager is not None else (mock.name if mock else settings.model_id)
+
+    def allowed_models() -> set[str]:
+        if manager is not None:
+            return {settings.model_id, settings.model}
+        return {mock.name} if mock is not None else set()
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "runtime": runtime.name}
+    async def health() -> dict[str, Any]:
+        if manager is not None:
+            return {
+                "status": manager.status,
+                "runtime": "colab",
+                "model": settings.model_id,
+                "session": settings.colab_session,
+                "error": manager.error,
+                **manager.state,
+            }
+        return {"status": "ok", "runtime": "mock", "model": mock.name if mock else None}
 
     @app.get("/v1/models")
     async def models() -> dict[str, Any]:
         return {
             "object": "list",
-            "data": [{"id": runtime.name, "object": "model", "owned_by": "freehost"}],
+            "data": [
+                {
+                    "id": model_id(),
+                    "object": "model",
+                    "owned_by": "freehost",
+                }
+            ],
         }
 
-    @app.post("/v1/chat/completions")
-    async def chat_completions(request: ChatRequest):
-        if request.model != runtime.name:
-            raise HTTPException(status_code=404, detail=f"Unknown model: {request.model}")
+    def build_chat_payload(request: ChatRequest) -> dict[str, Any]:
+        payload = request.model_dump(exclude_none=True)
+        payload["messages"] = [
+            {"role": message.role, "content": flatten_content(message.content)}
+            for message in request.messages
+        ]
+        if manager is not None:
+            payload["model"] = settings.model
+        return payload
 
-        prompt = request.messages[-1].content
-        completion_id = f"chatcmpl-{uuid.uuid4().hex}"
-        created = int(time.time())
+    @app.post("/v1/chat/completions")
+    async def chat_completions(request: ChatRequest, http_request: Request):
+        requested = request.model or model_id()
+        if requested not in allowed_models():
+            raise HTTPException(status_code=404, detail=f"Unknown model: {requested}")
+
+        r = await active_runtime()
+        payload = build_chat_payload(request)
 
         if request.stream:
-            async def events():
-                async for chunk in runtime.generate(prompt):
-                    payload = {
-                        "id": completion_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": runtime.name,
-                        "choices": [{"index": 0, "delta": {"content": chunk}, "finish_reason": None}],
-                    }
-                    yield f"data: {json.dumps(payload)}\n\n"
+            stream = r.stream_chat(payload)
+            try:
+                first = await stream.__anext__()
+            except StopAsyncIteration as exc:
+                raise HTTPException(status_code=502, detail="remote returned an empty stream") from exc
+            except FreeHostError as exc:
+                raise _http_error(exc) from exc
 
-                final_payload = {
-                    "id": completion_id,
-                    "object": "chat.completion.chunk",
-                    "created": created,
-                    "model": runtime.name,
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                }
-                yield f"data: {json.dumps(final_payload)}\n\n"
+            async def events() -> AsyncIterator[str]:
+                try:
+                    yield sse_data(_rewrite(first, model_id()))
+                    async for item in stream:
+                        if await http_request.is_disconnected():
+                            break
+                        yield sse_data(_rewrite(item, model_id()))
+                except FreeHostError as exc:
+                    log.warning("stream failed: %s", exc)
+                    yield sse_data({"error": {"message": str(exc), "type": "freehost_error"}})
+                finally:
+                    await stream.aclose()
                 yield "data: [DONE]\n\n"
 
             return StreamingResponse(
@@ -75,22 +201,157 @@ def create_app() -> FastAPI:
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
 
-        chunks = []
-        async for chunk in runtime.generate(prompt):
-            chunks.append(chunk)
-        return {
-            "id": completion_id,
-            "object": "chat.completion",
-            "created": created,
-            "model": runtime.name,
-            "choices": [{
-                "index": 0,
-                "message": {"role": "assistant", "content": "".join(chunks)},
-                "finish_reason": "stop",
-            }],
+        try:
+            result = await r.complete_chat(payload)
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
+        return _rewrite(result, model_id())
+
+    @app.post("/v1/messages")
+    async def anthropic_messages(request: AnthropicRequest, http_request: Request):
+        r = await active_runtime()
+        messages: list[dict[str, Any]] = []
+        system = flatten_content(request.system)
+        if system:
+            messages.append({"role": "system", "content": system})
+        for message in request.messages:
+            messages.append(
+                {"role": message.role, "content": flatten_content(message.content)}
+            )
+        payload: dict[str, Any] = {
+            "model": settings.model if manager is not None else model_id(),
+            "messages": messages,
+            "max_tokens": request.max_tokens,
+            "stream": request.stream,
         }
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
+
+        message_id = f"msg_{uuid.uuid4().hex}"
+        if not request.stream:
+            try:
+                result = await r.complete_chat(payload)
+            except FreeHostError as exc:
+                raise _http_error(exc) from exc
+            choice = result["choices"][0]
+            usage = result.get("usage", {})
+            return {
+                "id": message_id,
+                "type": "message",
+                "role": "assistant",
+                "model": model_id(),
+                "content": [{"type": "text", "text": choice["message"]["content"]}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": usage.get("prompt_tokens", 0),
+                    "output_tokens": usage.get("completion_tokens", 0),
+                },
+            }
+
+        stream = r.stream_chat(payload)
+        try:
+            first = await stream.__anext__()
+        except StopAsyncIteration as exc:
+            raise HTTPException(status_code=502, detail="remote returned an empty stream") from exc
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
+
+        async def events() -> AsyncIterator[str]:
+            output_tokens = 0
+            yield sse_event(
+                "message_start",
+                {
+                    "type": "message_start",
+                    "message": {
+                        "id": message_id,
+                        "type": "message",
+                        "role": "assistant",
+                        "model": model_id(),
+                        "content": [],
+                        "stop_reason": None,
+                        "stop_sequence": None,
+                        "usage": {"input_tokens": 0, "output_tokens": 0},
+                    },
+                },
+            )
+            yield sse_event(
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": ""},
+                },
+            )
+            try:
+                async for item in _chain(first, stream):
+                    if await http_request.is_disconnected():
+                        break
+                    delta = (item.get("choices") or [{}])[0].get("delta") or {}
+                    text = delta.get("content")
+                    if text:
+                        yield sse_event(
+                            "content_block_delta",
+                            {
+                                "type": "content_block_delta",
+                                "index": 0,
+                                "delta": {"type": "text_delta", "text": text},
+                            },
+                        )
+                    usage = item.get("usage")
+                    if usage:
+                        output_tokens = usage.get("completion_tokens", output_tokens)
+            except FreeHostError as exc:
+                yield sse_event(
+                    "error",
+                    {"type": "error", "error": {"type": "api_error", "message": str(exc)}},
+                )
+                return
+            finally:
+                await stream.aclose()
+            yield sse_event(
+                "content_block_stop", {"type": "content_block_stop", "index": 0}
+            )
+            yield sse_event(
+                "message_delta",
+                {
+                    "type": "message_delta",
+                    "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                    "usage": {"output_tokens": output_tokens},
+                },
+            )
+            yield sse_event("message_stop", {"type": "message_stop"})
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: AnthropicRequest) -> dict[str, int]:
+        text = flatten_content(request.system)
+        for message in request.messages:
+            text += flatten_content(message.content)
+        return {"input_tokens": max(1, len(text) // 4)}
 
     return app
+
+
+async def _chain(
+    first: dict[str, Any], rest: AsyncIterator[dict[str, Any]]
+) -> AsyncIterator[dict[str, Any]]:
+    yield first
+    async for item in rest:
+        yield item
+
+
+def _rewrite(payload: dict[str, Any], model: str) -> dict[str, Any]:
+    rewritten = dict(payload)
+    rewritten["model"] = model
+    return rewritten
 
 
 app = create_app()
