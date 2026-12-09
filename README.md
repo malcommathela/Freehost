@@ -1,93 +1,82 @@
 # FreeHost
 
-Local-first orchestration for using remote GPU runtimes as an AI backend.
+**FreeHost connects existing AI harnesses to local or remote model runtimes.**
 
-**Status: Phase 0 scaffold.** The local streaming API is implemented with a mock runtime. Colab provisioning, remote inference deployment, and secure transport are future milestones.
+FreeHost is a local-first model backend and compute-orchestration service. Users continue using the AI harnesses they already know—initial targets are **Claude Code** and **OpenCode**. FreeHost is not a coding-agent harness, IDE, chat UI, or replacement for those tools.
 
-## Concept
+## User experience
+
+1. User starts FreeHost locally (Windows support initially uses WSL2).
+2. User configures a supported AI harness to use FreeHost as its model provider.
+3. FreeHost selects a model runtime, provisions/monitors compute, and routes inference.
+4. Generated output streams back to the harness.
+5. The external harness retains its own agent loop, tools, approvals, filesystem/terminal access, and workflow.
+
+## Architecture
 
 ```text
-Windows application
-       |
-       v
-Local FreeHost API (WSL2)
-       |
-       v
-Orchestration service
-  +-- Harness
-  |    +-- Google Colab CLI
-  |    +-- Local runtime
-  |
-  +-- Remote runtime adapter (planned)
+Claude Code / OpenCode / compatible clients
+                    |
+                    v
+          Local FreeHost API (WSL2)
+                    |
+          Orchestration service
+             +------+------+
+             |             |
+        Runtime harness   Harness compatibility
+        + Colab CLI       + provider/API tests
+        + Local runtime
              |
-             v
+      Secure inference data plane
+             |
         Colab instance
-        +-- Colibri runtime (planned)
-        +-- Hugging Face CLI (planned)
+        + Colibri (candidate)
+        + Hugging Face CLI
              |
-             v
-        Hugging Face model storage
+      Hugging Face model storage
 ```
 
-## Phase 0 proof
+There are two meanings of harness:
+- **External AI harnesses:** Claude Code, OpenCode, and other user-facing agent tools. FreeHost integrates with them; it does not reimplement them.
+- **FreeHost runtime harness/adapters:** internal components that manage compute providers and inference servers, starting with Google Colab CLI and an optional local runtime.
 
-- `GET /health`
-- `GET /v1/models`
-- `POST /v1/chat/completions`
-- SSE token/chunk streaming with `stream: true`
-- Deterministic mock runtime; no Colab account or GPU required
+## Principles
 
-This proves the local API contract only. It does not yet prove Colab-to-local streaming.
+- Integrate with existing harnesses; do not build another agent.
+- Keep the orchestration service local and provider-neutral.
+- Use WSL2 as the initial Windows integration path.
+- Treat Colab as the first compute provider, not the only one.
+- Stream model output incrementally.
+- Verify each harness independently; an OpenAI-compatible endpoint does not guarantee full feature compatibility.
+- Be explicit that Colab sessions can expire, disconnect, or be preempted.
 
-## Run in WSL2
+## Proof of concept
 
-```bash
-cd FreeHost
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-freehost
-```
+1. Integrate Google Colab CLI from WSL2 for authentication, provisioning, status, and teardown.
+2. Bootstrap and health-check a remote inference server.
+3. Establish a private, authenticated inference data path.
+4. Stream real model output through FreeHost into OpenCode and Claude Code.
+5. Verify required harness capabilities and document limitations.
 
-In another terminal:
+The existing mock API is a development aid, not the goal. Prioritize the real Colab-backed end-to-end path. Do not assume Colab CLI authentication secures the inference API or that SSH ProxyCommand automatically provides HTTP port forwarding.
 
-```bash
-curl http://127.0.0.1:8787/health
-curl http://127.0.0.1:8787/v1/models
-curl -N http://127.0.0.1:8787/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"freehost-mock","messages":[{"role":"user","content":"hello"}],"stream":true}'
-```
+## Security
 
-Run tests with `pytest`.
+- Never commit provider credentials or tokens.
+- Bind the local API to loopback by default.
+- Do not expose unauthenticated public inference ports or tunnels.
+- Keep control-plane credentials separate from inference data-plane credentials.
+- Avoid logging prompts, completions, or secrets by default.
 
-## Configuration
+## Non-goals
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `FREEHOST_HOST` | `127.0.0.1` | Bind address |
-| `FREEHOST_PORT` | `8787` | Local API port |
-| `FREEHOST_RUNTIME` | `mock` | Only `mock` is implemented |
+- Building or replacing a coding-agent harness.
+- Promising always-on production hosting through Colab.
+- Assuming every harness supports identical API features.
+- Assuming Hugging Face model weights are transparently streamed into local memory.
 
-Keep the API bound to loopback. Do not expose it to a network before authentication and transport security exist.
-
-## Roadmap
-
-1. Local streaming contract — scaffold implemented.
-2. Colab CLI harness — detect, authenticate, provision, inspect and stop sessions from WSL2.
-3. Remote runtime bootstrap — launch and health-check an inference server in Colab.
-4. Secure transport — establish a private authenticated path from WSL2 to the remote inference endpoint. Do not assume SSH ProxyCommand automatically gives HTTP port forwarding.
-5. End-to-end streaming — real model tokens through the local API; test cancellation, disconnects and runtime expiry.
-6. Local runtime — add a real local inference backend behind the same runtime interface.
-
-## Security principles
-
-- Never commit Google credentials, Hugging Face tokens, API keys, or runtime secrets.
-- Bind to `127.0.0.1` by default.
-- Do not trust identity/tenant claims supplied by arbitrary request JSON.
-- Do not log prompts, completions, or credentials by default.
-- Add authentication before non-loopback access.
+See [Architecture](docs/architecture.md) and [Harness compatibility](docs/harness-compatibility.md).
 
 ## License
 
-TBD. No license is granted until one is selected.
+Not selected yet.
