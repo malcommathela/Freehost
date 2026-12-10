@@ -12,3 +12,5 @@ build/
 *.egg-info/
 .DS_Store
 Thumbs.db
+experiments/issue14-colibri/.cache-*/
+experiments/issue14-colibri/raw-all-*.tgz

@@ -1,0 +1,1671 @@
+{
+  "mount_root": "/content/exp14/mnt-glm52-fuse-8g-t4",
+  "safetensors_files": 142,
+  "files_stat_only": [
+    {
+      "name": "out-00000.safetensors",
+      "size": 2769691800
+    },
+    {
+      "name": "out-00001.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00002.safetensors",
+      "size": 3015367320
+    },
+    {
+      "name": "out-00003.safetensors",
+      "size": 3015284312
+    },
+    {
+      "name": "out-00004.safetensors",
+      "size": 3022445504
+    },
+    {
+      "name": "out-00005.safetensors",
+      "size": 3015284176
+    },
+    {
+      "name": "out-00006.safetensors",
+      "size": 3022445648
+    },
+    {
+      "name": "out-00007.safetensors",
+      "size": 3015284040
+    },
+    {
+      "name": "out-00008.safetensors",
+      "size": 3022445816
+    },
+    {
+      "name": "out-00009.safetensors",
+      "size": 3015283904
+    },
+    {
+      "name": "out-00010.safetensors",
+      "size": 3015367808
+    },
+    {
+      "name": "out-00011.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00012.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00013.safetensors",
+      "size": 3022445440
+    },
+    {
+      "name": "out-00014.safetensors",
+      "size": 3015284352
+    },
+    {
+      "name": "out-00015.safetensors",
+      "size": 3022445464
+    },
+    {
+      "name": "out-00016.safetensors",
+      "size": 3015284216
+    },
+    {
+      "name": "out-00017.safetensors",
+      "size": 3015367464
+    },
+    {
+      "name": "out-00018.safetensors",
+      "size": 3015284080
+    },
+    {
+      "name": "out-00019.safetensors",
+      "size": 3016232712
+    },
+    {
+      "name": "out-00020.safetensors",
+      "size": 3015284008
+    },
+    {
+      "name": "out-00021.safetensors",
+      "size": 3022445840
+    },
+    {
+      "name": "out-00022.safetensors",
+      "size": 3017695888
+    },
+    {
+      "name": "out-00023.safetensors",
+      "size": 3012955832
+    },
+    {
+      "name": "out-00024.safetensors",
+      "size": 3015367320
+    },
+    {
+      "name": "out-00025.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00026.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00027.safetensors",
+      "size": 3015284320
+    },
+    {
+      "name": "out-00028.safetensors",
+      "size": 3022445504
+    },
+    {
+      "name": "out-00029.safetensors",
+      "size": 3015284184
+    },
+    {
+      "name": "out-00030.safetensors",
+      "size": 3022445632
+    },
+    {
+      "name": "out-00031.safetensors",
+      "size": 3015284048
+    },
+    {
+      "name": "out-00032.safetensors",
+      "size": 3015367672
+    },
+    {
+      "name": "out-00033.safetensors",
+      "size": 3015283912
+    },
+    {
+      "name": "out-00034.safetensors",
+      "size": 3022445928
+    },
+    {
+      "name": "out-00035.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00036.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00037.safetensors",
+      "size": 3022445240
+    },
+    {
+      "name": "out-00038.safetensors",
+      "size": 3015283504
+    },
+    {
+      "name": "out-00039.safetensors",
+      "size": 3022444960
+    },
+    {
+      "name": "out-00040.safetensors",
+      "size": 3015284224
+    },
+    {
+      "name": "out-00041.safetensors",
+      "size": 3015367456
+    },
+    {
+      "name": "out-00042.safetensors",
+      "size": 3015284088
+    },
+    {
+      "name": "out-00043.safetensors",
+      "size": 3022445744
+    },
+    {
+      "name": "out-00044.safetensors",
+      "size": 3015283952
+    },
+    {
+      "name": "out-00045.safetensors",
+      "size": 3022445888
+    },
+    {
+      "name": "out-00046.safetensors",
+      "size": 3022445456
+    },
+    {
+      "name": "out-00047.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00048.safetensors",
+      "size": 3015367312
+    },
+    {
+      "name": "out-00049.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00050.safetensors",
+      "size": 3022445456
+    },
+    {
+      "name": "out-00051.safetensors",
+      "size": 3015284256
+    },
+    {
+      "name": "out-00052.safetensors",
+      "size": 3022445552
+    },
+    {
+      "name": "out-00053.safetensors",
+      "size": 3015284120
+    },
+    {
+      "name": "out-00054.safetensors",
+      "size": 3022445696
+    },
+    {
+      "name": "out-00055.safetensors",
+      "size": 3015283984
+    },
+    {
+      "name": "out-00056.safetensors",
+      "size": 3015367720
+    },
+    {
+      "name": "out-00057.safetensors",
+      "size": 3017702464
+    },
+    {
+      "name": "out-00058.safetensors",
+      "size": 3012948376
+    },
+    {
+      "name": "out-00059.safetensors",
+      "size": 3022444736
+    },
+    {
+      "name": "out-00060.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00061.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00062.safetensors",
+      "size": 3015284296
+    },
+    {
+      "name": "out-00063.safetensors",
+      "size": 3022445520
+    },
+    {
+      "name": "out-00064.safetensors",
+      "size": 3015284160
+    },
+    {
+      "name": "out-00065.safetensors",
+      "size": 3015367512
+    },
+    {
+      "name": "out-00066.safetensors",
+      "size": 3015284032
+    },
+    {
+      "name": "out-00067.safetensors",
+      "size": 3022445824
+    },
+    {
+      "name": "out-00068.safetensors",
+      "size": 3015283896
+    },
+    {
+      "name": "out-00069.safetensors",
+      "size": 3022445952
+    },
+    {
+      "name": "out-00070.safetensors",
+      "size": 3022445440
+    },
+    {
+      "name": "out-00071.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00072.safetensors",
+      "size": 3015367312
+    },
+    {
+      "name": "out-00073.safetensors",
+      "size": 3015284344
+    },
+    {
+      "name": "out-00074.safetensors",
+      "size": 3022445472
+    },
+    {
+      "name": "out-00075.safetensors",
+      "size": 3015284200
+    },
+    {
+      "name": "out-00076.safetensors",
+      "size": 3022445616
+    },
+    {
+      "name": "out-00077.safetensors",
+      "size": 3015284064
+    },
+    {
+      "name": "out-00078.safetensors",
+      "size": 3022445144
+    },
+    {
+      "name": "out-00079.safetensors",
+      "size": 3015283080
+    },
+    {
+      "name": "out-00080.safetensors",
+      "size": 3022445832
+    },
+    {
+      "name": "out-00081.safetensors",
+      "size": 3015367320
+    },
+    {
+      "name": "out-00082.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00083.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00084.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00085.safetensors",
+      "size": 3022445456
+    },
+    {
+      "name": "out-00086.safetensors",
+      "size": 3015284240
+    },
+    {
+      "name": "out-00087.safetensors",
+      "size": 3022445576
+    },
+    {
+      "name": "out-00088.safetensors",
+      "size": 3015284104
+    },
+    {
+      "name": "out-00089.safetensors",
+      "size": 3015367584
+    },
+    {
+      "name": "out-00090.safetensors",
+      "size": 3015283968
+    },
+    {
+      "name": "out-00091.safetensors",
+      "size": 3022445872
+    },
+    {
+      "name": "out-00092.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00093.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00094.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00095.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00096.safetensors",
+      "size": 3015367304
+    },
+    {
+      "name": "out-00097.safetensors",
+      "size": 3015284288
+    },
+    {
+      "name": "out-00098.safetensors",
+      "size": 3022445112
+    },
+    {
+      "name": "out-00099.safetensors",
+      "size": 3015283296
+    },
+    {
+      "name": "out-00100.safetensors",
+      "size": 3015367240
+    },
+    {
+      "name": "out-00101.safetensors",
+      "size": 3015284016
+    },
+    {
+      "name": "out-00102.safetensors",
+      "size": 3022445824
+    },
+    {
+      "name": "out-00103.safetensors",
+      "size": 3021576616
+    },
+    {
+      "name": "out-00104.safetensors",
+      "size": 3016153232
+    },
+    {
+      "name": "out-00105.safetensors",
+      "size": 3015367320
+    },
+    {
+      "name": "out-00106.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00107.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00108.safetensors",
+      "size": 3015284320
+    },
+    {
+      "name": "out-00109.safetensors",
+      "size": 3022445496
+    },
+    {
+      "name": "out-00110.safetensors",
+      "size": 3015284184
+    },
+    {
+      "name": "out-00111.safetensors",
+      "size": 3022445632
+    },
+    {
+      "name": "out-00112.safetensors",
+      "size": 3015284048
+    },
+    {
+      "name": "out-00113.safetensors",
+      "size": 3015367664
+    },
+    {
+      "name": "out-00114.safetensors",
+      "size": 3015283912
+    },
+    {
+      "name": "out-00115.safetensors",
+      "size": 3022445928
+    },
+    {
+      "name": "out-00116.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00117.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00118.safetensors",
+      "size": 3022445240
+    },
+    {
+      "name": "out-00119.safetensors",
+      "size": 3015283504
+    },
+    {
+      "name": "out-00120.safetensors",
+      "size": 3022444960
+    },
+    {
+      "name": "out-00121.safetensors",
+      "size": 3015284224
+    },
+    {
+      "name": "out-00122.safetensors",
+      "size": 3015367456
+    },
+    {
+      "name": "out-00123.safetensors",
+      "size": 3015284088
+    },
+    {
+      "name": "out-00124.safetensors",
+      "size": 3022445744
+    },
+    {
+      "name": "out-00125.safetensors",
+      "size": 3015283960
+    },
+    {
+      "name": "out-00126.safetensors",
+      "size": 3022445888
+    },
+    {
+      "name": "out-00127.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00128.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00129.safetensors",
+      "size": 3015367320
+    },
+    {
+      "name": "out-00130.safetensors",
+      "size": 3015284368
+    },
+    {
+      "name": "out-00131.safetensors",
+      "size": 3022445448
+    },
+    {
+      "name": "out-00132.safetensors",
+      "size": 3015284264
+    },
+    {
+      "name": "out-00133.safetensors",
+      "size": 3022445552
+    },
+    {
+      "name": "out-00134.safetensors",
+      "size": 3015284128
+    },
+    {
+      "name": "out-00135.safetensors",
+      "size": 998074800
+    },
+    {
+      "name": "out-00136.safetensors",
+      "size": 16
+    },
+    {
+      "name": "out-00137.safetensors",
+      "size": 2413666968
+    },
+    {
+      "name": "out-00138.safetensors",
+      "size": 3015283048
+    },
+    {
+      "name": "out-00139.safetensors",
+      "size": 3022445112
+    },
+    {
+      "name": "out-00140.safetensors",
+      "size": 2661459896
+    },
+    {
+      "name": "out-mtp-00000.safetensors",
+      "size": 9959321520
+    }
+  ],
+  "header_discovery": [
+    {
+      "file": "out-00000.safetensors",
+      "header_len": 19600,
+      "tensor_count": 165
+    },
+    {
+      "file": "out-00001.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00002.safetensors",
+      "header_len": 102032,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00003.safetensors",
+      "header_len": 104016,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00004.safetensors",
+      "header_len": 102328,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00005.safetensors",
+      "header_len": 103880,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00006.safetensors",
+      "header_len": 102472,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00007.safetensors",
+      "header_len": 103744,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00008.safetensors",
+      "header_len": 102640,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00009.safetensors",
+      "header_len": 103608,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00010.safetensors",
+      "header_len": 102520,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00011.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00012.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00013.safetensors",
+      "header_len": 102264,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00014.safetensors",
+      "header_len": 104056,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00015.safetensors",
+      "header_len": 102288,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00016.safetensors",
+      "header_len": 103920,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00017.safetensors",
+      "header_len": 102176,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00018.safetensors",
+      "header_len": 103784,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00019.safetensors",
+      "header_len": 97024,
+      "tensor_count": 798
+    },
+    {
+      "file": "out-00020.safetensors",
+      "header_len": 103712,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00021.safetensors",
+      "header_len": 102664,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00022.safetensors",
+      "header_len": 104072,
+      "tensor_count": 856
+    },
+    {
+      "file": "out-00023.safetensors",
+      "header_len": 102064,
+      "tensor_count": 836
+    },
+    {
+      "file": "out-00024.safetensors",
+      "header_len": 102032,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00025.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00026.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00027.safetensors",
+      "header_len": 104024,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00028.safetensors",
+      "header_len": 102328,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00029.safetensors",
+      "header_len": 103888,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00030.safetensors",
+      "header_len": 102456,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00031.safetensors",
+      "header_len": 103752,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00032.safetensors",
+      "header_len": 102384,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00033.safetensors",
+      "header_len": 103616,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00034.safetensors",
+      "header_len": 102752,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00035.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00036.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00037.safetensors",
+      "header_len": 102064,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00038.safetensors",
+      "header_len": 103208,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00039.safetensors",
+      "header_len": 101784,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00040.safetensors",
+      "header_len": 103928,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00041.safetensors",
+      "header_len": 102168,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00042.safetensors",
+      "header_len": 103792,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00043.safetensors",
+      "header_len": 102568,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00044.safetensors",
+      "header_len": 103656,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00045.safetensors",
+      "header_len": 102712,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00046.safetensors",
+      "header_len": 102280,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00047.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00048.safetensors",
+      "header_len": 102024,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00049.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00050.safetensors",
+      "header_len": 102280,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00051.safetensors",
+      "header_len": 103960,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00052.safetensors",
+      "header_len": 102376,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00053.safetensors",
+      "header_len": 103824,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00054.safetensors",
+      "header_len": 102520,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00055.safetensors",
+      "header_len": 103688,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00056.safetensors",
+      "header_len": 102432,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00057.safetensors",
+      "header_len": 102456,
+      "tensor_count": 843
+    },
+    {
+      "file": "out-00058.safetensors",
+      "header_len": 102800,
+      "tensor_count": 849
+    },
+    {
+      "file": "out-00059.safetensors",
+      "header_len": 101560,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00060.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00061.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00062.safetensors",
+      "header_len": 104000,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00063.safetensors",
+      "header_len": 102344,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00064.safetensors",
+      "header_len": 103864,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00065.safetensors",
+      "header_len": 102224,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00066.safetensors",
+      "header_len": 103736,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00067.safetensors",
+      "header_len": 102648,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00068.safetensors",
+      "header_len": 103600,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00069.safetensors",
+      "header_len": 102776,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00070.safetensors",
+      "header_len": 102264,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00071.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00072.safetensors",
+      "header_len": 102024,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00073.safetensors",
+      "header_len": 104048,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00074.safetensors",
+      "header_len": 102296,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00075.safetensors",
+      "header_len": 103904,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00076.safetensors",
+      "header_len": 102440,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00077.safetensors",
+      "header_len": 103768,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00078.safetensors",
+      "header_len": 101968,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00079.safetensors",
+      "header_len": 102784,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00080.safetensors",
+      "header_len": 102656,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00081.safetensors",
+      "header_len": 102032,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00082.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00083.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00084.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00085.safetensors",
+      "header_len": 102280,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00086.safetensors",
+      "header_len": 103944,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00087.safetensors",
+      "header_len": 102400,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00088.safetensors",
+      "header_len": 103808,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00089.safetensors",
+      "header_len": 102296,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00090.safetensors",
+      "header_len": 103672,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00091.safetensors",
+      "header_len": 102696,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00092.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00093.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00094.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00095.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00096.safetensors",
+      "header_len": 102016,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00097.safetensors",
+      "header_len": 103992,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00098.safetensors",
+      "header_len": 101936,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00099.safetensors",
+      "header_len": 103000,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00100.safetensors",
+      "header_len": 101952,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00101.safetensors",
+      "header_len": 103720,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00102.safetensors",
+      "header_len": 102648,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00103.safetensors",
+      "header_len": 103840,
+      "tensor_count": 854
+    },
+    {
+      "file": "out-00104.safetensors",
+      "header_len": 102536,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00105.safetensors",
+      "header_len": 102032,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00106.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00107.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00108.safetensors",
+      "header_len": 104024,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00109.safetensors",
+      "header_len": 102320,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00110.safetensors",
+      "header_len": 103888,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00111.safetensors",
+      "header_len": 102456,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00112.safetensors",
+      "header_len": 103752,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00113.safetensors",
+      "header_len": 102376,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00114.safetensors",
+      "header_len": 103616,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00115.safetensors",
+      "header_len": 102752,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00116.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00117.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00118.safetensors",
+      "header_len": 102064,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00119.safetensors",
+      "header_len": 103208,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00120.safetensors",
+      "header_len": 101784,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00121.safetensors",
+      "header_len": 103928,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00122.safetensors",
+      "header_len": 102168,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00123.safetensors",
+      "header_len": 103792,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00124.safetensors",
+      "header_len": 102568,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00125.safetensors",
+      "header_len": 103664,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00126.safetensors",
+      "header_len": 102712,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00127.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00128.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00129.safetensors",
+      "header_len": 102032,
+      "tensor_count": 840
+    },
+    {
+      "file": "out-00130.safetensors",
+      "header_len": 104072,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00131.safetensors",
+      "header_len": 102272,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00132.safetensors",
+      "header_len": 103968,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00133.safetensors",
+      "header_len": 102376,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00134.safetensors",
+      "header_len": 103832,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00135.safetensors",
+      "header_len": 32168,
+      "tensor_count": 269
+    },
+    {
+      "file": "out-00136.safetensors",
+      "header_len": 8,
+      "tensor_count": 0
+    },
+    {
+      "file": "out-00137.safetensors",
+      "header_len": 82576,
+      "tensor_count": 683
+    },
+    {
+      "file": "out-00138.safetensors",
+      "header_len": 102752,
+      "tensor_count": 852
+    },
+    {
+      "file": "out-00139.safetensors",
+      "header_len": 101936,
+      "tensor_count": 842
+    },
+    {
+      "file": "out-00140.safetensors",
+      "header_len": 89008,
+      "tensor_count": 740
+    },
+    {
+      "file": "out-mtp-00000.safetensors",
+      "header_len": 187048,
+      "tensor_count": 1563
+    }
+  ],
+  "cold_reads": [
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.embed_tokens.weight",
+      "kind": "dense",
+      "offset": 1049109656,
+      "length": 4194304,
+      "elapsed_ms": 686.009,
+      "throughput_mib_s": 5.831,
+      "sha256": "9b420b6e47fa0fe3f045aee1b3a707b2e729cb58baf7038c527d112999a516c5",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "lm_head.weight",
+      "kind": "dense",
+      "offset": 97526936,
+      "length": 4194304,
+      "elapsed_ms": 835.315,
+      "throughput_mib_s": 4.789,
+      "sha256": "6bc6bb957b601d3a83fb157e5b559cd8d7e6280e769abe5a4c4ad0bacbc2efff",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2318804120,
+      "length": 4194304,
+      "elapsed_ms": 818.096,
+      "throughput_mib_s": 4.889,
+      "sha256": "26ed6230093109ebbf92fe1727401c3795f14352bb5d5c5a175bc967ef86d325",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.0.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2123048088,
+      "length": 4194304,
+      "elapsed_ms": 1052.903,
+      "throughput_mib_s": 3.799,
+      "sha256": "1c1782849557f951911944243f99f86ca1b9d9bdd01066de4abc8bcd55034aa8",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.up_proj.weight",
+      "kind": "dense",
+      "offset": 2271945880,
+      "length": 4194304,
+      "elapsed_ms": 806.349,
+      "throughput_mib_s": 4.961,
+      "sha256": "a318941c0b03b266aec9297773d8f632bcc5d7f90b43f7607c58394e2720409c",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.gate_proj.weight",
+      "kind": "dense",
+      "offset": 2234197144,
+      "length": 4194304,
+      "elapsed_ms": 847.216,
+      "throughput_mib_s": 4.721,
+      "sha256": "656a959a28a47266104823778f82ba13e66f239defe300b49fa27b5a0899c0a1",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.up_proj.weight",
+      "kind": "expert",
+      "offset": 2763400344,
+      "length": 4194304,
+      "elapsed_ms": 2049.84,
+      "throughput_mib_s": 1.951,
+      "sha256": "5227bd75df8038b9a4bf51513a0680cfa24ed7f21ac278b280fb05eb3c27c49b",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2757108888,
+      "length": 4194304,
+      "elapsed_ms": 1211.014,
+      "throughput_mib_s": 3.303,
+      "sha256": "641e5c1bbd7c0ac6d0593f8f8a29acf5c32bd62c5dbba3a61b5507f2620af698",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.down_proj.weight",
+      "kind": "expert",
+      "offset": 2750817432,
+      "length": 4194304,
+      "elapsed_ms": 2086.399,
+      "throughput_mib_s": 1.917,
+      "sha256": "a4164e1ff5828a8dbf886f1fcff88839d3dc0ddc22452db2e820f9f40c9cc6bb",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.up_proj.weight",
+      "kind": "expert",
+      "offset": 2744525976,
+      "length": 4194304,
+      "elapsed_ms": 1277.77,
+      "throughput_mib_s": 3.13,
+      "sha256": "af015295100178f216fd8e30d1ee29fe06d32771160304bcd39d8db499e30a50",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2738234520,
+      "length": 4194304,
+      "elapsed_ms": 1370.567,
+      "throughput_mib_s": 2.919,
+      "sha256": "6f4ab4eacfc35e9bb60661f8afed097b84e32d0a10e462aa4b5256237217b358",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.down_proj.weight",
+      "kind": "expert",
+      "offset": 2731943064,
+      "length": 4194304,
+      "elapsed_ms": 580.642,
+      "throughput_mib_s": 6.889,
+      "sha256": "293937aca764b061040078f8876e5779f00f85479becc7da00a0ed9e450c3349",
+      "ok": true
+    }
+  ],
+  "warm_reads": [
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.embed_tokens.weight",
+      "kind": "dense",
+      "offset": 1049109656,
+      "length": 4194304,
+      "elapsed_ms": 1.177,
+      "throughput_mib_s": 3399.438,
+      "sha256": "9b420b6e47fa0fe3f045aee1b3a707b2e729cb58baf7038c527d112999a516c5",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "lm_head.weight",
+      "kind": "dense",
+      "offset": 97526936,
+      "length": 4194304,
+      "elapsed_ms": 0.885,
+      "throughput_mib_s": 4521.705,
+      "sha256": "6bc6bb957b601d3a83fb157e5b559cd8d7e6280e769abe5a4c4ad0bacbc2efff",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2318804120,
+      "length": 4194304,
+      "elapsed_ms": 0.863,
+      "throughput_mib_s": 4634.033,
+      "sha256": "26ed6230093109ebbf92fe1727401c3795f14352bb5d5c5a175bc967ef86d325",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.0.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2123048088,
+      "length": 4194304,
+      "elapsed_ms": 0.82,
+      "throughput_mib_s": 4877.965,
+      "sha256": "1c1782849557f951911944243f99f86ca1b9d9bdd01066de4abc8bcd55034aa8",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.up_proj.weight",
+      "kind": "dense",
+      "offset": 2271945880,
+      "length": 4194304,
+      "elapsed_ms": 0.839,
+      "throughput_mib_s": 4769.161,
+      "sha256": "a318941c0b03b266aec9297773d8f632bcc5d7f90b43f7607c58394e2720409c",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.gate_proj.weight",
+      "kind": "dense",
+      "offset": 2234197144,
+      "length": 4194304,
+      "elapsed_ms": 0.777,
+      "throughput_mib_s": 5147.078,
+      "sha256": "656a959a28a47266104823778f82ba13e66f239defe300b49fa27b5a0899c0a1",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.up_proj.weight",
+      "kind": "expert",
+      "offset": 2763400344,
+      "length": 4194304,
+      "elapsed_ms": 0.793,
+      "throughput_mib_s": 5042.375,
+      "sha256": "5227bd75df8038b9a4bf51513a0680cfa24ed7f21ac278b280fb05eb3c27c49b",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2757108888,
+      "length": 4194304,
+      "elapsed_ms": 0.881,
+      "throughput_mib_s": 4542.187,
+      "sha256": "641e5c1bbd7c0ac6d0593f8f8a29acf5c32bd62c5dbba3a61b5507f2620af698",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.down_proj.weight",
+      "kind": "expert",
+      "offset": 2750817432,
+      "length": 4194304,
+      "elapsed_ms": 0.843,
+      "throughput_mib_s": 4742.877,
+      "sha256": "a4164e1ff5828a8dbf886f1fcff88839d3dc0ddc22452db2e820f9f40c9cc6bb",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.up_proj.weight",
+      "kind": "expert",
+      "offset": 2744525976,
+      "length": 4194304,
+      "elapsed_ms": 0.761,
+      "throughput_mib_s": 5253.398,
+      "sha256": "af015295100178f216fd8e30d1ee29fe06d32771160304bcd39d8db499e30a50",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2738234520,
+      "length": 4194304,
+      "elapsed_ms": 0.82,
+      "throughput_mib_s": 4879.917,
+      "sha256": "6f4ab4eacfc35e9bb60661f8afed097b84e32d0a10e462aa4b5256237217b358",
+      "ok": true
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.down_proj.weight",
+      "kind": "expert",
+      "offset": 2731943064,
+      "length": 4194304,
+      "elapsed_ms": 0.865,
+      "throughput_mib_s": 4622.177,
+      "sha256": "293937aca764b061040078f8876e5779f00f85479becc7da00a0ed9e450c3349",
+      "ok": true
+    }
+  ],
+  "mmap_test": {
+    "ok": true,
+    "file": "out-00000.safetensors",
+    "offset": 1049109656,
+    "length": 4194304,
+    "elapsed_ms": 0.753,
+    "sha256_matches_repeat": true
+  },
+  "concurrent_reads": {
+    "concurrency": 4,
+    "elapsed_s": 0.129504,
+    "reads": 12,
+    "ok": 12,
+    "bytes": 50331648,
+    "throughput_mib_s": 370.644
+  },
+  "errors": [],
+  "total_safetensors_bytes": 429255863080,
+  "header_discovery_s": 89.658634,
+  "targets": [
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.embed_tokens.weight",
+      "kind": "dense",
+      "offset": 1049109656,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "lm_head.weight",
+      "kind": "dense",
+      "offset": 97526936,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2318804120,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.0.self_attn.o_proj.weight",
+      "kind": "dense",
+      "offset": 2123048088,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.up_proj.weight",
+      "kind": "dense",
+      "offset": 2271945880,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.1.mlp.gate_proj.weight",
+      "kind": "dense",
+      "offset": 2234197144,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.up_proj.weight",
+      "kind": "expert",
+      "offset": 2763400344,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2757108888,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.115.down_proj.weight",
+      "kind": "expert",
+      "offset": 2750817432,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.up_proj.weight",
+      "kind": "expert",
+      "offset": 2744525976,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.gate_proj.weight",
+      "kind": "expert",
+      "offset": 2738234520,
+      "length": 4194304
+    },
+    {
+      "file": "out-00000.safetensors",
+      "tensor": "model.layers.10.mlp.experts.114.down_proj.weight",
+      "kind": "expert",
+      "offset": 2731943064,
+      "length": 4194304
+    }
+  ],
+  "repeat_identical": true,
+  "env": {
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "cpu_count": 2,
+    "disk_free_bytes_root": 109023817728,
+    "ram_total_kb": 13286924,
+    "ram_available_kb": 12018356,
+    "nvidia_smi": "Tesla T4, 15360, 0, 580.82.07"
+  },
+  "peak_rss_bytes": 46735360
+}

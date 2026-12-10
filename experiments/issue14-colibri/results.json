@@ -1,0 +1,1420 @@
+{
+  "issue": 14,
+  "decision": "NO-GO",
+  "thresholds_apriori": {
+    "go_decode_tokens_per_s_min": 5.0,
+    "go_ttft_s_max_s": 10.0,
+    "conditional_decode_tokens_per_s_min": 0.5,
+    "conditional_ttft_s_max_s": 60.0,
+    "min_trials_for_viable": 3,
+    "safety_reserve_bytes": 21474836480,
+    "note": "Declared in harness.py THRESHOLDS before first Colab performance run."
+  },
+  "pinned": {
+    "colibri_commit": "3f367b9bd0b426db1856948c0df94219e1b1a0b7",
+    "hf_mount_version": "v0.15.0",
+    "glm52_container_repo": "mastouri/GLM-5.2-colibri-int4-g64-with-int8-mtp",
+    "glm52_container_revision": "6bbb01ed3e515a8730b694dfae73aadfd6774581",
+    "glm52_container_bytes": 429300000000,
+    "glm53_container_repo": "Justvugg/GLM-5.3-colibri-int4-g64",
+    "glm53_container_revision": "3930f4bb756e6586e6103d57b42c9b0a7bbf6f4c",
+    "gpt2_repo": "openai-community/gpt2",
+    "gpt2_revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "qwen_baseline_repo": "Qwen/Qwen2.5-1.5B-Instruct",
+    "qwen_baseline_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
+  },
+  "colab_cpu_vm": {
+    "cores": 2,
+    "ram_total_bytes": 13605818368,
+    "disk_total_bytes": 115658190848,
+    "disk_free_initial_bytes": 115552186368,
+    "gpu": null,
+    "dev_fuse": true
+  },
+  "colab_t4_vm": {
+    "gpu": "Tesla T4",
+    "vram_mib": 15360,
+    "cores": 2,
+    "ram_total_bytes": 13605810176,
+    "disk_total_bytes": 120942624768,
+    "disk_free_initial_bytes": 120838197248,
+    "nvcc": "13.0.88",
+    "dev_fuse": true
+  },
+  "glm_probes": {
+    "probe-glm52-fuse-32g-t1.json": {
+      "file": "probe-glm52-fuse-32g-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 102.230316,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 4.114,
+      "cold_dense_mib_s_median": 3.704,
+      "cold_expert_elapsed_ms": [
+        1037,
+        977,
+        924,
+        968,
+        1036,
+        913
+      ],
+      "warm_elapsed_ms_median": 1.587,
+      "peak_rss_bytes": 44494848,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 105439182848,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12095156,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-glm52-fuse-8g-t1-t1.json": {
+      "file": "probe-glm52-fuse-8g-t1-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 111.822189,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 3.516,
+      "cold_dense_mib_s_median": 3.192,
+      "cold_expert_elapsed_ms": [
+        1369,
+        1044,
+        1240,
+        1451,
+        1051,
+        1006
+      ],
+      "warm_elapsed_ms_median": 2.143,
+      "peak_rss_bytes": 44642304,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 106405515264,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12088556,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-glm52-fuse-8g-t2-t1.json": {
+      "file": "probe-glm52-fuse-8g-t2-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 102.420017,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 3.603,
+      "cold_dense_mib_s_median": 3.259,
+      "cold_expert_elapsed_ms": [
+        1170,
+        1082,
+        1113,
+        1420,
+        938,
+        1107
+      ],
+      "warm_elapsed_ms_median": 2.252,
+      "peak_rss_bytes": 44417024,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 97810591744,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12068348,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-glm52-fuse-8g-t3-t1.json": {
+      "file": "probe-glm52-fuse-8g-t3-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 103.884931,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 3.883,
+      "cold_dense_mib_s_median": 3.482,
+      "cold_expert_elapsed_ms": [
+        1158,
+        1008,
+        941,
+        1296,
+        1005,
+        1054
+      ],
+      "warm_elapsed_ms_median": 2.128,
+      "peak_rss_bytes": 44736512,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 89219506176,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12064288,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-glm52-fuse-nocache-t1.json": {
+      "file": "probe-glm52-fuse-nocache-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 90.454092,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 4.211,
+      "cold_dense_mib_s_median": 3.838,
+      "cold_expert_elapsed_ms": [
+        1073,
+        943,
+        956,
+        983,
+        940,
+        905
+      ],
+      "warm_elapsed_ms_median": 2.232,
+      "peak_rss_bytes": 44212224,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 105439080448,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12082332,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-fuse-t1.json": {
+      "file": "probe-gpt2-fuse-t1.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.087732,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 4.057,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 2.126,
+      "peak_rss_bytes": 42881024,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115321311232,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12229980,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-fuse-t2.json": {
+      "file": "probe-gpt2-fuse-t2.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.400423,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 4.082,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 1.585,
+      "peak_rss_bytes": 42749952,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115321278464,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12243844,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-fuse-t3.json": {
+      "file": "probe-gpt2-fuse-t3.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.115528,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 4.123,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 1.51,
+      "peak_rss_bytes": 42725376,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115321155584,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12216728,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-nfs-t1.json": {
+      "file": "probe-gpt2-nfs-t1.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.02842,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 5.825,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 2.153,
+      "peak_rss_bytes": 43634688,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115202854912,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12146400,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-nfs-t2.json": {
+      "file": "probe-gpt2-nfs-t2.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.149316,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 5.729,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 2.232,
+      "peak_rss_bytes": 43745280,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115205865472,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12159588,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-gpt2-nfs-t3.json": {
+      "file": "probe-gpt2-nfs-t3.json",
+      "safetensors_files": 1,
+      "header_discovery_s": 1.034447,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": null,
+      "cold_dense_mib_s_median": 5.938,
+      "cold_expert_elapsed_ms": [],
+      "warm_elapsed_ms_median": 1.504,
+      "peak_rss_bytes": 43683840,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 115205439488,
+        "ram_total_kb": 13286932,
+        "ram_available_kb": 12157280,
+        "nvidia_smi": "",
+        "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+      }
+    },
+    "probe-glm52-fuse-8g-t4-t1.json": {
+      "file": "probe-glm52-fuse-8g-t4-t1.json",
+      "safetensors_files": 142,
+      "header_discovery_s": 89.658634,
+      "repeat_identical": true,
+      "mmap_ok": true,
+      "cold_expert_mib_s_median": 3.024,
+      "cold_dense_mib_s_median": 4.839,
+      "cold_expert_elapsed_ms": [
+        2050,
+        1211,
+        2086,
+        1278,
+        1371,
+        581
+      ],
+      "warm_elapsed_ms_median": 0.841,
+      "peak_rss_bytes": 46735360,
+      "env": {
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "python": "3.13.18",
+        "machine": "x86_64",
+        "cpu_count": 2,
+        "disk_free_bytes_root": 109023817728,
+        "ram_total_kb": 13286924,
+        "ram_available_kb": 12018356,
+        "nvidia_smi": "Tesla T4, 15360, 0, 580.82.07"
+      }
+    }
+  },
+  "local_wsl_glm_probe": {
+    "file": "raw-probe-glm52-local-fuse.json",
+    "safetensors_files": 142,
+    "header_discovery_s": 368.63345,
+    "repeat_identical": true,
+    "mmap_ok": true,
+    "cold_expert_mib_s_median": 1.034,
+    "cold_dense_mib_s_median": 0.761,
+    "cold_expert_elapsed_ms": [
+      4805,
+      3441,
+      3122,
+      4415
+    ],
+    "warm_elapsed_ms_median": 1.18,
+    "peak_rss_bytes": 44400640,
+    "env": {
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "python": "3.12.3",
+      "machine": "x86_64",
+      "cpu_count": 8,
+      "disk_free_bytes_root": 1013834964992,
+      "ram_total_kb": 7995608,
+      "ram_available_kb": 6618536,
+      "nvidia_smi": "",
+      "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+    }
+  },
+  "gpt2_backends": {},
+  "engine_attempts": {
+    "coli_doctor_cpu_vm": {
+      "exit": 1,
+      "fail": "memory.ram cgroup mount root unsupported in Colab namespace",
+      "miss_bytes": 9109562593,
+      "cache_used_bytes": 8100000000
+    },
+    "coli_run_cpu_vm_ngen1": {
+      "timeout_s": 900,
+      "exit": 124,
+      "generation_reached": false
+    },
+    "coli_run_t4_cuda_build_ngen1": {
+      "timeout_s": 600,
+      "exit": 124,
+      "generation_reached": false,
+      "vram_used_mib_after_kill": 0
+    }
+  },
+  "iobench_mounted_shard": {
+    "buffered_gb_s": 0.05,
+    "buffered_elapsed_s": 24.8,
+    "direct_gb_s": 0.06,
+    "direct_elapsed_s": 20.46,
+    "block_mb": 19,
+    "reads": 64,
+    "threads": 8
+  },
+  "cold_token_floor_estimate": {
+    "expert_bytes_per_token_gb": 10.8,
+    "at_iobench_aggregate_gb_s": 0.055,
+    "seconds_per_token_estimate": 196,
+    "note": "Estimate from measured iobench aggregate; engine never reached generation in 900s/600s attempts."
+  },
+  "baselines": {
+    "t4_transformers": {
+      "model": "Qwen/Qwen2.5-1.5B-Instruct",
+      "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+      "torch": "2.14.1+cu130",
+      "cuda": "13.0",
+      "device": "Tesla T4",
+      "phases": {
+        "cold_load_s": 41.7446,
+        "cold_trials": [
+          {
+            "ttft_s": 1.0689,
+            "decode_tokens_per_s": 24.274,
+            "tokens_streamed_pieces": 33,
+            "total_s": 2.4283,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 7294722048,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          },
+          {
+            "ttft_s": 0.0465,
+            "decode_tokens_per_s": 26.241,
+            "tokens_streamed_pieces": 33,
+            "total_s": 1.3041,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 7294722048,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          },
+          {
+            "ttft_s": 0.0385,
+            "decode_tokens_per_s": 32.603,
+            "tokens_streamed_pieces": 33,
+            "total_s": 1.0507,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 7294722048,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          }
+        ],
+        "warm_load_s": 9.2415,
+        "warm_trials": [
+          {
+            "ttft_s": 0.0561,
+            "decode_tokens_per_s": 25.302,
+            "tokens_streamed_pieces": 33,
+            "total_s": 1.3604,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 10332880896,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          },
+          {
+            "ttft_s": 0.0479,
+            "decode_tokens_per_s": 26.756,
+            "tokens_streamed_pieces": 33,
+            "total_s": 1.2813,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 10332880896,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          },
+          {
+            "ttft_s": 0.0359,
+            "decode_tokens_per_s": 31.588,
+            "tokens_streamed_pieces": 33,
+            "total_s": 1.0806,
+            "peak_vram_bytes": 3100728832,
+            "peak_rss_bytes": 10332880896,
+            "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+          }
+        ]
+      }
+    },
+    "cpu_transformers": {
+      "model": "Qwen/Qwen2.5-1.5B-Instruct",
+      "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+      "torch": "2.14.1+cpu",
+      "device": "cpu",
+      "phases": {
+        "cold_load_s": 53.72,
+        "trials": [
+          {
+            "total_s": 8.954,
+            "decode_tokens_per_s_approx": 0.893,
+            "output_tokens": 8,
+            "peak_rss_bytes": 10042060800,
+            "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+          },
+          {
+            "total_s": 8.645,
+            "decode_tokens_per_s_approx": 0.925,
+            "output_tokens": 8,
+            "peak_rss_bytes": 10042060800,
+            "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+          },
+          {
+            "total_s": 8.301,
+            "decode_tokens_per_s_approx": 0.964,
+            "output_tokens": 8,
+            "peak_rss_bytes": 10042060800,
+            "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+          }
+        ],
+        "warm_load_s": 6.522
+      }
+    }
+  },
+  "recovery": {
+    "recovery-after-eviction.json": {
+      "mode": "after-eviction",
+      "read": {
+        "offset": 100000000,
+        "length": 4194304,
+        "elapsed_s": 0.0055,
+        "sha256": "7f4fb2413ca0a33205ecc4432772b1d4e7b5d32254cfbed456b9da95dc030efd",
+        "ok": true
+      }
+    },
+    "recovery-after-remount.json": {
+      "mode": "after-remount",
+      "read": {
+        "offset": 100000000,
+        "length": 4194304,
+        "elapsed_s": 2.02,
+        "sha256": "7f4fb2413ca0a33205ecc4432772b1d4e7b5d32254cfbed456b9da95dc030efd",
+        "ok": true
+      }
+    },
+    "recovery-first.json": {
+      "mode": "first",
+      "read": {
+        "offset": 100000000,
+        "length": 4194304,
+        "elapsed_s": 2.2553,
+        "sha256": "7f4fb2413ca0a33205ecc4432772b1d4e7b5d32254cfbed456b9da95dc030efd",
+        "ok": true
+      }
+    },
+    "recovery-many.json": {
+      "mode": "many",
+      "reads": [
+        {
+          "offset": 100000000,
+          "length": 4194304,
+          "elapsed_s": 0.009,
+          "sha256": "7f4fb2413ca0a33205ecc4432772b1d4e7b5d32254cfbed456b9da95dc030efd",
+          "ok": true
+        },
+        {
+          "offset": 116777216,
+          "length": 4194304,
+          "elapsed_s": 0.9824,
+          "sha256": "9d932f116cb789ce5803b28a9b64debe933695492de957fc9ea0b441c0b06696",
+          "ok": true
+        },
+        {
+          "offset": 133554432,
+          "length": 4194304,
+          "elapsed_s": 0.9913,
+          "sha256": "418cbfdf1e3c8aa0c0853225dac3be2ec091b5981d520f69c40a841aec0a359c",
+          "ok": true
+        },
+        {
+          "offset": 150331648,
+          "length": 4194304,
+          "elapsed_s": 0.9474,
+          "sha256": "41c4cbefc8ce79f3c8afdf005a62b8d23ff84a0a1b0e4508a92a0dc44576d768",
+          "ok": true
+        },
+        {
+          "offset": 167108864,
+          "length": 4194304,
+          "elapsed_s": 0.8954,
+          "sha256": "3f2bd2d1391bec9d02b5c502cb44d239430a5675d695a8d1bf531ef065dd6fef",
+          "ok": true
+        },
+        {
+          "offset": 183886080,
+          "length": 4194304,
+          "elapsed_s": 1.1215,
+          "sha256": "bfe48cc4ab5fa93b7d44f63a60c236e701e5a7ad1b1adc96325b7942829bfeb5",
+          "ok": true
+        },
+        {
+          "offset": 200663296,
+          "length": 4194304,
+          "elapsed_s": 0.9587,
+          "sha256": "cf7aab1cef17b8a4d3298ffcec053a9a4a726a47690626f9c6ccc7e19949ba51",
+          "ok": true
+        },
+        {
+          "offset": 217440512,
+          "length": 4194304,
+          "elapsed_s": 1.0223,
+          "sha256": "a329f7ef700fbf2dfcf20c207447b01b2cd0de96f3c25da599bf001655b5e738",
+          "ok": true
+        },
+        {
+          "offset": 234217728,
+          "length": 4194304,
+          "elapsed_s": 1.0771,
+          "sha256": "9c844fff719da9b6885dbec073df200adc67022a6ab7cccbc3257c0a356da0de",
+          "ok": true
+        },
+        {
+          "offset": 250994944,
+          "length": 4194304,
+          "elapsed_s": 0.9318,
+          "sha256": "048941e26c9cc02295f9836ec8daff2a6b10ec50f8f53992e7cad0678caab87b",
+          "ok": true
+        },
+        {
+          "offset": 267772160,
+          "length": 4194304,
+          "elapsed_s": 0.9467,
+          "sha256": "095a31fea661c38077e1a6e56f6304f5f93ea9a135cfe805932163f599b2c787",
+          "ok": true
+        },
+        {
+          "offset": 284549376,
+          "length": 4194304,
+          "elapsed_s": 0.9141,
+          "sha256": "39a102e8def39412730da856f44dbe73eea29b504e6c7402de3dbf49b87591d9",
+          "ok": true
+        },
+        {
+          "offset": 301326592,
+          "length": 4194304,
+          "elapsed_s": 1.045,
+          "sha256": "260f30247efe1d6a0f6940f69a2487620717671c33eaec74a9c420ef36688464",
+          "ok": true
+        },
+        {
+          "offset": 318103808,
+          "length": 4194304,
+          "elapsed_s": 0.9284,
+          "sha256": "401319dd490521689bf180936cdf73dc6c1c80cca28329f13441ac0d04bb492b",
+          "ok": true
+        },
+        {
+          "offset": 334881024,
+          "length": 4194304,
+          "elapsed_s": 0.9693,
+          "sha256": "4695ad6707ef44bf2da57a14e06db1d7ec0e46f70d91fca4b96ba06cce790159",
+          "ok": true
+        },
+        {
+          "offset": 351658240,
+          "length": 4194304,
+          "elapsed_s": 0.9831,
+          "sha256": "2fee49d9e28280f1a14eb61bd32218be0b2eeb7df835aca16bb240beb14eabb8",
+          "ok": true
+        },
+        {
+          "offset": 368435456,
+          "length": 4194304,
+          "elapsed_s": 0.9107,
+          "sha256": "3381230c61bbf840891505ecbf044c6571fd7daf50b8a6bb548988d59cb8b743",
+          "ok": true
+        },
+        {
+          "offset": 385212672,
+          "length": 4194304,
+          "elapsed_s": 0.9124,
+          "sha256": "2623852b8c65ae47da3487bd5f43ebf445dc536bfff2756e92c957203903ebec",
+          "ok": true
+        },
+        {
+          "offset": 401989888,
+          "length": 4194304,
+          "elapsed_s": 1.0373,
+          "sha256": "e76eeb8bac315c0f3f9036a10cf1d6e119f4923d3fcf3104d88f7bc7a44a3fe1",
+          "ok": true
+        },
+        {
+          "offset": 418767104,
+          "length": 4194304,
+          "elapsed_s": 1.2794,
+          "sha256": "d70d2f01e4df7a80d484b293972b11b90727ee67c5327447f4d12c1d665aa3d3",
+          "ok": true
+        },
+        {
+          "offset": 435544320,
+          "length": 4194304,
+          "elapsed_s": 0.9635,
+          "sha256": "e93f4346575aad0ab996780ef4b6c9b9d72e9f06f07942def32eb9ee1c5f313b",
+          "ok": true
+        },
+        {
+          "offset": 452321536,
+          "length": 4194304,
+          "elapsed_s": 0.9046,
+          "sha256": "a72009d2ca82dbcb857dfc11fde3d73ab7fc753608e8b14540ed5094255addf4",
+          "ok": true
+        },
+        {
+          "offset": 469098752,
+          "length": 4194304,
+          "elapsed_s": 1.3105,
+          "sha256": "799a80cc1e65588a283b36a44bbc168c693d69aa2d5fe8102ef1951d84f02b43",
+          "ok": true
+        },
+        {
+          "offset": 485875968,
+          "length": 4194304,
+          "elapsed_s": 0.9747,
+          "sha256": "9f80d792e16562880a2d89d06340b65598568bf233abebac88b58789948062f3",
+          "ok": true
+        }
+      ],
+      "all_ok": true
+    }
+  },
+  "metrics_files": {
+    "cpu/metrics-glm52-fuse-32g-t1-after.txt": {
+      "hf_mount_cache_hits_total": 17.0,
+      "hf_mount_cache_misses_total": 1571.0,
+      "hf_mount_cache_hit_bytes_total": 1510004.0,
+      "hf_mount_cache_miss_bytes_total": 9476335740.0
+    },
+    "cpu/metrics-glm52-fuse-32g-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t1-t1-after.txt": {
+      "hf_mount_cache_hits_total": 6.0,
+      "hf_mount_cache_misses_total": 1673.0,
+      "hf_mount_cache_hit_bytes_total": 618943.0,
+      "hf_mount_cache_miss_bytes_total": 9579606201.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t1-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t2-t1-after.txt": {
+      "hf_mount_cache_hits_total": 9.0,
+      "hf_mount_cache_misses_total": 1632.0,
+      "hf_mount_cache_hit_bytes_total": 885585.0,
+      "hf_mount_cache_miss_bytes_total": 9520746605.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t2-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t3-t1-after.txt": {
+      "hf_mount_cache_hits_total": 16.0,
+      "hf_mount_cache_misses_total": 1592.0,
+      "hf_mount_cache_hit_bytes_total": 1714834.0,
+      "hf_mount_cache_miss_bytes_total": 9281071185.0
+    },
+    "cpu/metrics-glm52-fuse-8g-t3-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-glm52-fuse-nocache-t1-after.txt": {},
+    "cpu/metrics-glm52-nfs-8g-t1-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-glm52-nfs-8g-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-fuse-t1-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "cpu/metrics-gpt2-fuse-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-fuse-t2-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "cpu/metrics-gpt2-fuse-t2-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-fuse-t3-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "cpu/metrics-gpt2-fuse-t3-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-nfs-t1-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 38.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 131036202.0
+    },
+    "cpu/metrics-gpt2-nfs-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-nfs-t2-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 37.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 130251856.0
+    },
+    "cpu/metrics-gpt2-nfs-t2-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "cpu/metrics-gpt2-nfs-t3-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 38.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 129147053.0
+    },
+    "cpu/metrics-gpt2-nfs-t3-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "gpu/metrics-glm52-fuse-8g-t4-t1-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 1699.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 9473864802.0
+    },
+    "gpu/metrics-glm52-fuse-8g-t4-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-glm52-fuse-8g-t1-t1-after.txt": {
+      "hf_mount_cache_hits_total": 6.0,
+      "hf_mount_cache_misses_total": 1673.0,
+      "hf_mount_cache_hit_bytes_total": 618943.0,
+      "hf_mount_cache_miss_bytes_total": 9579606201.0
+    },
+    "raw/metrics-glm52-fuse-8g-t1-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-glm52-fuse-8g-t2-t1-after.txt": {
+      "hf_mount_cache_hits_total": 9.0,
+      "hf_mount_cache_misses_total": 1632.0,
+      "hf_mount_cache_hit_bytes_total": 885585.0,
+      "hf_mount_cache_miss_bytes_total": 9520746605.0
+    },
+    "raw/metrics-glm52-fuse-8g-t2-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-glm52-fuse-8g-t3-t1-after.txt": {
+      "hf_mount_cache_hits_total": 16.0,
+      "hf_mount_cache_misses_total": 1592.0,
+      "hf_mount_cache_hit_bytes_total": 1714834.0,
+      "hf_mount_cache_miss_bytes_total": 9281071185.0
+    },
+    "raw/metrics-glm52-fuse-8g-t3-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-glm52-nfs-8g-t1-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-glm52-nfs-8g-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-fuse-t1-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "raw/metrics-gpt2-fuse-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-fuse-t2-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "raw/metrics-gpt2-fuse-t2-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-fuse-t3-after.txt": {
+      "hf_mount_cache_hits_total": 5.0,
+      "hf_mount_cache_misses_total": 43.0,
+      "hf_mount_cache_hit_bytes_total": 8137027.0,
+      "hf_mount_cache_miss_bytes_total": 124531267.0
+    },
+    "raw/metrics-gpt2-fuse-t3-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-nfs-t1-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 38.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 131036202.0
+    },
+    "raw/metrics-gpt2-nfs-t1-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-nfs-t2-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 37.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 130251856.0
+    },
+    "raw/metrics-gpt2-nfs-t2-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    },
+    "raw/metrics-gpt2-nfs-t3-after.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 38.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 129147053.0
+    },
+    "raw/metrics-gpt2-nfs-t3-before.txt": {
+      "hf_mount_cache_hits_total": 0.0,
+      "hf_mount_cache_misses_total": 0.0,
+      "hf_mount_cache_hit_bytes_total": 0.0,
+      "hf_mount_cache_miss_bytes_total": 0.0
+    }
+  },
+  "meta": {
+    "cpu/meta-glm52-fuse-32g-t1.json": {
+      "label": "glm52-fuse-32g",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 34359738368,
+      "cache_used_bytes": 9467304118,
+      "free_before": 114911948800,
+      "free_after": 105439096832
+    },
+    "cpu/meta-glm52-fuse-8g-t1-t1.json": {
+      "label": "glm52-fuse-8g-t1",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8589838876,
+      "free_before": 115000741888,
+      "free_after": 106405429248
+    },
+    "cpu/meta-glm52-fuse-8g-t2-t1.json": {
+      "label": "glm52-fuse-8g-t2",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8589587711,
+      "free_before": 106405425152,
+      "free_after": 97810505728
+    },
+    "cpu/meta-glm52-fuse-8g-t3-t1.json": {
+      "label": "glm52-fuse-8g-t3",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8585784082,
+      "free_before": 97810501632,
+      "free_after": 89219420160
+    },
+    "cpu/meta-glm52-fuse-nocache-t1.json": {
+      "label": "glm52-fuse-nocache",
+      "backend": "fuse",
+      "cache": "none"
+    },
+    "cpu/meta-glm52-nfs-8g-t1.json": {
+      "label": "glm52-nfs-8g",
+      "trial": 1,
+      "backend": "nfs",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 0,
+      "free_before": 115205406720,
+      "free_after": 115205373952
+    },
+    "cpu/meta-gpt2-fuse-t1.json": {
+      "label": "gpt2-fuse",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121464891,
+      "free_before": 115442970624,
+      "free_after": 115321290752
+    },
+    "cpu/meta-gpt2-fuse-t2.json": {
+      "label": "gpt2-fuse",
+      "trial": 2,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121464891,
+      "free_before": 115442900992,
+      "free_after": 115321257984
+    },
+    "cpu/meta-gpt2-fuse-t3.json": {
+      "label": "gpt2-fuse",
+      "trial": 3,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121549167,
+      "free_before": 115442868224,
+      "free_after": 115321135104
+    },
+    "cpu/meta-gpt2-nfs-t1.json": {
+      "label": "gpt2-nfs",
+      "trial": 1,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 118136328,
+      "free_before": 115321139200,
+      "free_after": 115202834432
+    },
+    "cpu/meta-gpt2-nfs-t2.json": {
+      "label": "gpt2-nfs",
+      "trial": 2,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 115089483,
+      "free_before": 115321102336,
+      "free_after": 115205844992
+    },
+    "cpu/meta-gpt2-nfs-t3.json": {
+      "label": "gpt2-nfs",
+      "trial": 3,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 115474804,
+      "free_before": 115321069568,
+      "free_after": 115205419008
+    },
+    "gpu/meta-glm52-fuse-8g-t4-t1.json": {
+      "label": "glm52-fuse-8g-t4",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8589806084,
+      "free_before": 117619306496,
+      "free_after": 109023731712
+    },
+    "raw/meta-glm52-fuse-8g-t1-t1.json": {
+      "label": "glm52-fuse-8g-t1",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8589838876,
+      "free_before": 115000741888,
+      "free_after": 106405429248
+    },
+    "raw/meta-glm52-fuse-8g-t2-t1.json": {
+      "label": "glm52-fuse-8g-t2",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8589587711,
+      "free_before": 106405425152,
+      "free_after": 97810505728
+    },
+    "raw/meta-glm52-fuse-8g-t3-t1.json": {
+      "label": "glm52-fuse-8g-t3",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 8585784082,
+      "free_before": 97810501632,
+      "free_after": 89219420160
+    },
+    "raw/meta-glm52-nfs-8g-t1.json": {
+      "label": "glm52-nfs-8g",
+      "trial": 1,
+      "backend": "nfs",
+      "cache_bytes_configured": 8589934592,
+      "cache_used_bytes": 0,
+      "free_before": 115205406720,
+      "free_after": 115205373952
+    },
+    "raw/meta-gpt2-fuse-t1.json": {
+      "label": "gpt2-fuse",
+      "trial": 1,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121464891,
+      "free_before": 115442970624,
+      "free_after": 115321290752
+    },
+    "raw/meta-gpt2-fuse-t2.json": {
+      "label": "gpt2-fuse",
+      "trial": 2,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121464891,
+      "free_before": 115442900992,
+      "free_after": 115321257984
+    },
+    "raw/meta-gpt2-fuse-t3.json": {
+      "label": "gpt2-fuse",
+      "trial": 3,
+      "backend": "fuse",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 121549167,
+      "free_before": 115442868224,
+      "free_after": 115321135104
+    },
+    "raw/meta-gpt2-nfs-t1.json": {
+      "label": "gpt2-nfs",
+      "trial": 1,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 118136328,
+      "free_before": 115321139200,
+      "free_after": 115202834432
+    },
+    "raw/meta-gpt2-nfs-t2.json": {
+      "label": "gpt2-nfs",
+      "trial": 2,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 115089483,
+      "free_before": 115321102336,
+      "free_after": 115205844992
+    },
+    "raw/meta-gpt2-nfs-t3.json": {
+      "label": "gpt2-nfs",
+      "trial": 3,
+      "backend": "nfs",
+      "cache_bytes_configured": 268435456,
+      "cache_used_bytes": 115474804,
+      "free_before": 115321069568,
+      "free_after": 115205419008
+    }
+  },
+  "cold_concurrent": {
+    "mount": "/content/exp14/mnt-cold",
+    "setup": {
+      "header_files": 4,
+      "expert_tensors_found": 2648,
+      "largest": [
+        {
+          "file": "out-00000.safetensors",
+          "tensor": "model.layers.10.mlp.experts.0.down_proj.weight",
+          "offset": 2392204440,
+          "size": 6291456
+        },
+        {
+          "file": "out-00000.safetensors",
+          "tensor": "model.layers.10.mlp.experts.0.gate_proj.weight",
+          "offset": 2398495896,
+          "size": 6291456
+        },
+        {
+          "file": "out-00000.safetensors",
+          "tensor": "model.layers.10.mlp.experts.0.up_proj.weight",
+          "offset": 2404787352,
+          "size": 6291456
+        }
+      ],
+      "elapsed_s": 2.544
+    },
+    "subtests": {
+      "sequential_8x4mib_cold": {
+        "elapsed_s": 7.8514,
+        "reads": [
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2392204440,
+            "length": 4194304,
+            "elapsed_s": 1.208,
+            "throughput_mib_s": 3.311,
+            "sha256": "be87e95e7067a3b6334266aa32bdd73e71ff1873251781aa384ba8fc24b6f56a",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2398495896,
+            "length": 4194304,
+            "elapsed_s": 0.9014,
+            "throughput_mib_s": 4.437,
+            "sha256": "1ce80390363a476831cdd9baa0aedb632d1262ae3ef1ea664a7a757e983e648c",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2404787352,
+            "length": 4194304,
+            "elapsed_s": 0.9293,
+            "throughput_mib_s": 4.304,
+            "sha256": "589f9de7cc30d76bf34cf7c4e9a9153678c05b9d9a5ec458b588a5bb62374f7a",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2411078808,
+            "length": 4194304,
+            "elapsed_s": 0.9126,
+            "throughput_mib_s": 4.383,
+            "sha256": "632e0749cdbd8b0f86d5ce0a39ddfacc984cd12fa3add44267e263902b68fedc",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2417370264,
+            "length": 4194304,
+            "elapsed_s": 0.9495,
+            "throughput_mib_s": 4.213,
+            "sha256": "dba2a1c84ec9b6b899f0049d61ae1987d977f9eddc756b0f6beb0b92d8a5c6fd",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2423661720,
+            "length": 4194304,
+            "elapsed_s": 0.8769,
+            "throughput_mib_s": 4.562,
+            "sha256": "7a0f301dd30a662a4336e443c9165bcb62df28262a0a4b37a106a1179b408a6f",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2429953176,
+            "length": 4194304,
+            "elapsed_s": 0.8577,
+            "throughput_mib_s": 4.664,
+            "sha256": "cf678f1b94b21d831bd1350bcbbb15f11b08c450ab1ba9c53e82ef151ebe0954",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2436244632,
+            "length": 4194304,
+            "elapsed_s": 1.0661,
+            "throughput_mib_s": 3.752,
+            "sha256": "a7bac03afaf7159b6a6ea9219aab3288645e7b14f4584842c204796e725e810e",
+            "ok": true
+          }
+        ],
+        "aggregate_mib_s": 4.076
+      },
+      "concurrent_8x4mib_cold": {
+        "elapsed_s": 0.4667,
+        "reads": [
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2392204440,
+            "length": 4194304,
+            "elapsed_s": 0.0089,
+            "throughput_mib_s": 447.41,
+            "sha256": "be87e95e7067a3b6334266aa32bdd73e71ff1873251781aa384ba8fc24b6f56a",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2398495896,
+            "length": 4194304,
+            "elapsed_s": 0.0379,
+            "throughput_mib_s": 105.585,
+            "sha256": "1ce80390363a476831cdd9baa0aedb632d1262ae3ef1ea664a7a757e983e648c",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2404787352,
+            "length": 4194304,
+            "elapsed_s": 0.0063,
+            "throughput_mib_s": 631.8,
+            "sha256": "589f9de7cc30d76bf34cf7c4e9a9153678c05b9d9a5ec458b588a5bb62374f7a",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2411078808,
+            "length": 4194304,
+            "elapsed_s": 0.0327,
+            "throughput_mib_s": 122.325,
+            "sha256": "632e0749cdbd8b0f86d5ce0a39ddfacc984cd12fa3add44267e263902b68fedc",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2417370264,
+            "length": 4194304,
+            "elapsed_s": 0.0415,
+            "throughput_mib_s": 96.32,
+            "sha256": "dba2a1c84ec9b6b899f0049d61ae1987d977f9eddc756b0f6beb0b92d8a5c6fd",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2423661720,
+            "length": 4194304,
+            "elapsed_s": 0.0337,
+            "throughput_mib_s": 118.586,
+            "sha256": "7a0f301dd30a662a4336e443c9165bcb62df28262a0a4b37a106a1179b408a6f",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2429953176,
+            "length": 4194304,
+            "elapsed_s": 0.0305,
+            "throughput_mib_s": 131.109,
+            "sha256": "cf678f1b94b21d831bd1350bcbbb15f11b08c450ab1ba9c53e82ef151ebe0954",
+            "ok": true
+          },
+          {
+            "file": "out-00000.safetensors",
+            "offset": 2436244632,
+            "length": 4194304,
+            "elapsed_s": 0.0494,
+            "throughput_mib_s": 80.965,
+            "sha256": "a7bac03afaf7159b6a6ea9219aab3288645e7b14f4584842c204796e725e810e",
+            "ok": true
+          }
+        ],
+        "aggregate_mib_s": 68.559
+      },
+      "full_largest_expert_tensor_cold": {
+        "tensor": {
+          "file": "out-00000.safetensors",
+          "tensor": "model.layers.10.mlp.experts.0.down_proj.weight",
+          "offset": 2392204440,
+          "size": 6291456
+        },
+        "read": {
+          "file": "out-00000.safetensors",
+          "offset": 2392204440,
+          "length": 6291456,
+          "elapsed_s": 0.5939,
+          "throughput_mib_s": 10.102,
+          "sha256": "f1f172c893a1c9e42cbd8c1ffd9371380efa71fd3e41af579414d72f6e10479d",
+          "ok": true
+        }
+      },
+      "sequential_64mib_span_warm_from_full_read": {
+        "file": "out-00000.safetensors",
+        "offset": 2392204440,
+        "length": 67108864,
+        "elapsed_s": 2.0584,
+        "throughput_mib_s": 31.092,
+        "sha256": "d09841e37b0705692102c8f7b66548b7e5d754169e961ff18c3bb545fe18221f",
+        "ok": true
+      }
+    }
+  }
+}

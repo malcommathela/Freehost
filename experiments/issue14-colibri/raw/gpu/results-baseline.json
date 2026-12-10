@@ -1,0 +1,69 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "device": "Tesla T4",
+  "phases": {
+    "cold_load_s": 41.7446,
+    "cold_trials": [
+      {
+        "ttft_s": 1.0689,
+        "decode_tokens_per_s": 24.274,
+        "tokens_streamed_pieces": 33,
+        "total_s": 2.4283,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 7294722048,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      },
+      {
+        "ttft_s": 0.0465,
+        "decode_tokens_per_s": 26.241,
+        "tokens_streamed_pieces": 33,
+        "total_s": 1.3041,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 7294722048,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      },
+      {
+        "ttft_s": 0.0385,
+        "decode_tokens_per_s": 32.603,
+        "tokens_streamed_pieces": 33,
+        "total_s": 1.0507,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 7294722048,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      }
+    ],
+    "warm_load_s": 9.2415,
+    "warm_trials": [
+      {
+        "ttft_s": 0.0561,
+        "decode_tokens_per_s": 25.302,
+        "tokens_streamed_pieces": 33,
+        "total_s": 1.3604,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 10332880896,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      },
+      {
+        "ttft_s": 0.0479,
+        "decode_tokens_per_s": 26.756,
+        "tokens_streamed_pieces": 33,
+        "total_s": 1.2813,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 10332880896,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      },
+      {
+        "ttft_s": 0.0359,
+        "decode_tokens_per_s": 31.588,
+        "tokens_streamed_pieces": 33,
+        "total_s": 1.0806,
+        "peak_vram_bytes": 3100728832,
+        "peak_rss_bytes": 10332880896,
+        "text_prefix": " Silent servers whisper,\nData drifts through the cold corridors,\nSilence echoes, peace reigns. \n\nThis haiku captures the"
+      }
+    ]
+  }
+}

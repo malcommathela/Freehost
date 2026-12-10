@@ -1,0 +1,229 @@
+{
+  "mount_root": "/content/exp14/mnt-gpt2-nfs",
+  "safetensors_files": 1,
+  "files_stat_only": [
+    {
+      "name": "model.safetensors",
+      "size": 548105171
+    }
+  ],
+  "header_discovery": [
+    {
+      "file": "model.safetensors",
+      "header_len": 14283,
+      "tensor_count": 160
+    }
+  ],
+  "cold_reads": [
+    {
+      "file": "model.safetensors",
+      "tensor": "wte.weight",
+      "kind": "dense",
+      "offset": 287223763,
+      "length": 4194304,
+      "elapsed_ms": 766.558,
+      "throughput_mib_s": 5.218,
+      "sha256": "08a0c98adc9cd67045676e4ff47573f3a45a7e1600ab63793ec58dfacf76af26",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 150998995,
+      "length": 4194304,
+      "elapsed_ms": 668.991,
+      "throughput_mib_s": 5.979,
+      "sha256": "db25f3bb761f476e1f932c61cac2ae2fa8f036fd56bc22964c0286faae112269",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 277786579,
+      "length": 4194304,
+      "elapsed_ms": 653.751,
+      "throughput_mib_s": 6.119,
+      "sha256": "0ba5720563b2a3c5e5bf7383ba1f7c23637c4ee87145b7e7357ef2e25d620857",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 9488339,
+      "length": 4194304,
+      "elapsed_ms": 7.683,
+      "throughput_mib_s": 520.64,
+      "sha256": "a251e69a486fde771e15890d153a84a4698c34f28a4a133bbb9ab46f40987592",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 490661843,
+      "length": 4194304,
+      "elapsed_ms": 729.952,
+      "throughput_mib_s": 5.48,
+      "sha256": "04ea300ca045da56aee3997a155be8730faab6ef5eb0b0978a4d4693b9732d5b",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.7.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 213728211,
+      "length": 4194304,
+      "elapsed_ms": 1104.978,
+      "throughput_mib_s": 3.62,
+      "sha256": "96dcd4e11bd089f8707bb9a36d03de39a627943f7227d5daabb95382287dfed9",
+      "ok": true
+    }
+  ],
+  "warm_reads": [
+    {
+      "file": "model.safetensors",
+      "tensor": "wte.weight",
+      "kind": "dense",
+      "offset": 287223763,
+      "length": 4194304,
+      "elapsed_ms": 2.242,
+      "throughput_mib_s": 1784.171,
+      "sha256": "08a0c98adc9cd67045676e4ff47573f3a45a7e1600ab63793ec58dfacf76af26",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 150998995,
+      "length": 4194304,
+      "elapsed_ms": 2.951,
+      "throughput_mib_s": 1355.397,
+      "sha256": "db25f3bb761f476e1f932c61cac2ae2fa8f036fd56bc22964c0286faae112269",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 277786579,
+      "length": 4194304,
+      "elapsed_ms": 4.803,
+      "throughput_mib_s": 832.794,
+      "sha256": "0ba5720563b2a3c5e5bf7383ba1f7c23637c4ee87145b7e7357ef2e25d620857",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 9488339,
+      "length": 4194304,
+      "elapsed_ms": 2.216,
+      "throughput_mib_s": 1804.724,
+      "sha256": "a251e69a486fde771e15890d153a84a4698c34f28a4a133bbb9ab46f40987592",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 490661843,
+      "length": 4194304,
+      "elapsed_ms": 2.195,
+      "throughput_mib_s": 1822.402,
+      "sha256": "04ea300ca045da56aee3997a155be8730faab6ef5eb0b0978a4d4693b9732d5b",
+      "ok": true
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.7.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 213728211,
+      "length": 4194304,
+      "elapsed_ms": 2.223,
+      "throughput_mib_s": 1799.161,
+      "sha256": "96dcd4e11bd089f8707bb9a36d03de39a627943f7227d5daabb95382287dfed9",
+      "ok": true
+    }
+  ],
+  "mmap_test": {
+    "ok": true,
+    "file": "model.safetensors",
+    "offset": 287223763,
+    "length": 4194304,
+    "elapsed_ms": 3.097,
+    "sha256_matches_repeat": true
+  },
+  "concurrent_reads": {
+    "concurrency": 4,
+    "elapsed_s": 0.150209,
+    "reads": 6,
+    "ok": 6,
+    "bytes": 25165824,
+    "throughput_mib_s": 159.777
+  },
+  "errors": [],
+  "total_safetensors_bytes": 548105171,
+  "header_discovery_s": 1.149316,
+  "targets": [
+    {
+      "file": "model.safetensors",
+      "tensor": "wte.weight",
+      "kind": "dense",
+      "offset": 287223763,
+      "length": 4194304
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 150998995,
+      "length": 4194304
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.9.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 277786579,
+      "length": 4194304
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 9488339,
+      "length": 4194304
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.8.mlp.c_fc.weight",
+      "kind": "dense",
+      "offset": 490661843,
+      "length": 4194304
+    },
+    {
+      "file": "model.safetensors",
+      "tensor": "h.7.mlp.c_proj.weight",
+      "kind": "dense",
+      "offset": 213728211,
+      "length": 4194304
+    }
+  ],
+  "repeat_identical": true,
+  "env": {
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "cpu_count": 2,
+    "disk_free_bytes_root": 115205865472,
+    "ram_total_kb": 13286932,
+    "ram_available_kb": 12159588,
+    "nvidia_smi": "",
+    "nvidia_smi_error": "[Errno 2] No such file or directory: 'nvidia-smi'"
+  },
+  "peak_rss_bytes": 43745280
+}

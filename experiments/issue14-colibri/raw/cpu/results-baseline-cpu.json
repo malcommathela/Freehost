@@ -1,0 +1,33 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "torch": "2.14.1+cpu",
+  "device": "cpu",
+  "phases": {
+    "cold_load_s": 53.72,
+    "trials": [
+      {
+        "total_s": 8.954,
+        "decode_tokens_per_s_approx": 0.893,
+        "output_tokens": 8,
+        "peak_rss_bytes": 10042060800,
+        "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+      },
+      {
+        "total_s": 8.645,
+        "decode_tokens_per_s_approx": 0.925,
+        "output_tokens": 8,
+        "peak_rss_bytes": 10042060800,
+        "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+      },
+      {
+        "total_s": 8.301,
+        "decode_tokens_per_s_approx": 0.964,
+        "output_tokens": 8,
+        "peak_rss_bytes": 10042060800,
+        "text": "Write a haiku about remote storage. Silent vaults stand tall,\nData whispers"
+      }
+    ],
+    "warm_load_s": 6.522
+  }
+}

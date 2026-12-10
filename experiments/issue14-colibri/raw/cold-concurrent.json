@@ -1,0 +1,212 @@
+{
+  "mount": "/content/exp14/mnt-cold",
+  "setup": {
+    "header_files": 4,
+    "expert_tensors_found": 2648,
+    "largest": [
+      {
+        "file": "out-00000.safetensors",
+        "tensor": "model.layers.10.mlp.experts.0.down_proj.weight",
+        "offset": 2392204440,
+        "size": 6291456
+      },
+      {
+        "file": "out-00000.safetensors",
+        "tensor": "model.layers.10.mlp.experts.0.gate_proj.weight",
+        "offset": 2398495896,
+        "size": 6291456
+      },
+      {
+        "file": "out-00000.safetensors",
+        "tensor": "model.layers.10.mlp.experts.0.up_proj.weight",
+        "offset": 2404787352,
+        "size": 6291456
+      }
+    ],
+    "elapsed_s": 2.544
+  },
+  "subtests": {
+    "sequential_8x4mib_cold": {
+      "elapsed_s": 7.8514,
+      "reads": [
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2392204440,
+          "length": 4194304,
+          "elapsed_s": 1.208,
+          "throughput_mib_s": 3.311,
+          "sha256": "be87e95e7067a3b6334266aa32bdd73e71ff1873251781aa384ba8fc24b6f56a",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2398495896,
+          "length": 4194304,
+          "elapsed_s": 0.9014,
+          "throughput_mib_s": 4.437,
+          "sha256": "1ce80390363a476831cdd9baa0aedb632d1262ae3ef1ea664a7a757e983e648c",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2404787352,
+          "length": 4194304,
+          "elapsed_s": 0.9293,
+          "throughput_mib_s": 4.304,
+          "sha256": "589f9de7cc30d76bf34cf7c4e9a9153678c05b9d9a5ec458b588a5bb62374f7a",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2411078808,
+          "length": 4194304,
+          "elapsed_s": 0.9126,
+          "throughput_mib_s": 4.383,
+          "sha256": "632e0749cdbd8b0f86d5ce0a39ddfacc984cd12fa3add44267e263902b68fedc",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2417370264,
+          "length": 4194304,
+          "elapsed_s": 0.9495,
+          "throughput_mib_s": 4.213,
+          "sha256": "dba2a1c84ec9b6b899f0049d61ae1987d977f9eddc756b0f6beb0b92d8a5c6fd",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2423661720,
+          "length": 4194304,
+          "elapsed_s": 0.8769,
+          "throughput_mib_s": 4.562,
+          "sha256": "7a0f301dd30a662a4336e443c9165bcb62df28262a0a4b37a106a1179b408a6f",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2429953176,
+          "length": 4194304,
+          "elapsed_s": 0.8577,
+          "throughput_mib_s": 4.664,
+          "sha256": "cf678f1b94b21d831bd1350bcbbb15f11b08c450ab1ba9c53e82ef151ebe0954",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2436244632,
+          "length": 4194304,
+          "elapsed_s": 1.0661,
+          "throughput_mib_s": 3.752,
+          "sha256": "a7bac03afaf7159b6a6ea9219aab3288645e7b14f4584842c204796e725e810e",
+          "ok": true
+        }
+      ],
+      "aggregate_mib_s": 4.076
+    },
+    "concurrent_8x4mib_cold": {
+      "elapsed_s": 0.4667,
+      "reads": [
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2392204440,
+          "length": 4194304,
+          "elapsed_s": 0.0089,
+          "throughput_mib_s": 447.41,
+          "sha256": "be87e95e7067a3b6334266aa32bdd73e71ff1873251781aa384ba8fc24b6f56a",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2398495896,
+          "length": 4194304,
+          "elapsed_s": 0.0379,
+          "throughput_mib_s": 105.585,
+          "sha256": "1ce80390363a476831cdd9baa0aedb632d1262ae3ef1ea664a7a757e983e648c",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2404787352,
+          "length": 4194304,
+          "elapsed_s": 0.0063,
+          "throughput_mib_s": 631.8,
+          "sha256": "589f9de7cc30d76bf34cf7c4e9a9153678c05b9d9a5ec458b588a5bb62374f7a",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2411078808,
+          "length": 4194304,
+          "elapsed_s": 0.0327,
+          "throughput_mib_s": 122.325,
+          "sha256": "632e0749cdbd8b0f86d5ce0a39ddfacc984cd12fa3add44267e263902b68fedc",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2417370264,
+          "length": 4194304,
+          "elapsed_s": 0.0415,
+          "throughput_mib_s": 96.32,
+          "sha256": "dba2a1c84ec9b6b899f0049d61ae1987d977f9eddc756b0f6beb0b92d8a5c6fd",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2423661720,
+          "length": 4194304,
+          "elapsed_s": 0.0337,
+          "throughput_mib_s": 118.586,
+          "sha256": "7a0f301dd30a662a4336e443c9165bcb62df28262a0a4b37a106a1179b408a6f",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2429953176,
+          "length": 4194304,
+          "elapsed_s": 0.0305,
+          "throughput_mib_s": 131.109,
+          "sha256": "cf678f1b94b21d831bd1350bcbbb15f11b08c450ab1ba9c53e82ef151ebe0954",
+          "ok": true
+        },
+        {
+          "file": "out-00000.safetensors",
+          "offset": 2436244632,
+          "length": 4194304,
+          "elapsed_s": 0.0494,
+          "throughput_mib_s": 80.965,
+          "sha256": "a7bac03afaf7159b6a6ea9219aab3288645e7b14f4584842c204796e725e810e",
+          "ok": true
+        }
+      ],
+      "aggregate_mib_s": 68.559
+    },
+    "full_largest_expert_tensor_cold": {
+      "tensor": {
+        "file": "out-00000.safetensors",
+        "tensor": "model.layers.10.mlp.experts.0.down_proj.weight",
+        "offset": 2392204440,
+        "size": 6291456
+      },
+      "read": {
+        "file": "out-00000.safetensors",
+        "offset": 2392204440,
+        "length": 6291456,
+        "elapsed_s": 0.5939,
+        "throughput_mib_s": 10.102,
+        "sha256": "f1f172c893a1c9e42cbd8c1ffd9371380efa71fd3e41af579414d72f6e10479d",
+        "ok": true
+      }
+    },
+    "sequential_64mib_span_warm_from_full_read": {
+      "file": "out-00000.safetensors",
+      "offset": 2392204440,
+      "length": 67108864,
+      "elapsed_s": 2.0584,
+      "throughput_mib_s": 31.092,
+      "sha256": "d09841e37b0705692102c8f7b66548b7e5d754169e961ff18c3bb545fe18221f",
+      "ok": true
+    }
+  }
+}

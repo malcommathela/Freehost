@@ -1,0 +1,12 @@
+# HELP hf_mount_cache_hits_total Lookups served from the local disk cache.
+# TYPE hf_mount_cache_hits_total counter
+hf_mount_cache_hits_total{source="model/openai-community/gpt2/607a30d783dfa663caf39e06633721c8d4cfcd7e",cache="chunk"} 5
+# HELP hf_mount_cache_misses_total Lookups not found in the local disk cache.
+# TYPE hf_mount_cache_misses_total counter
+hf_mount_cache_misses_total{source="model/openai-community/gpt2/607a30d783dfa663caf39e06633721c8d4cfcd7e",cache="chunk"} 43
+# HELP hf_mount_cache_hit_bytes_total Bytes served from the local disk cache.
+# TYPE hf_mount_cache_hit_bytes_total counter
+hf_mount_cache_hit_bytes_total{source="model/openai-community/gpt2/607a30d783dfa663caf39e06633721c8d4cfcd7e",cache="chunk"} 8137027
+# HELP hf_mount_cache_miss_bytes_total Bytes fetched from remote storage because the local disk cache did not hold them.
+# TYPE hf_mount_cache_miss_bytes_total counter
+hf_mount_cache_miss_bytes_total{source="model/openai-community/gpt2/607a30d783dfa663caf39e06633721c8d4cfcd7e",cache="chunk"} 124531267
