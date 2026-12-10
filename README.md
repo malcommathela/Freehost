@@ -140,7 +140,28 @@ Measure streaming and see remote-side timings:
 python scripts/measure_stream.py
 ```
 
-## Harness configuration
+## Consumer quick start
+
+After installing (above) from an activated virtual environment:
+
+```bash
+freehost doctor   # checks Python, Colab CLI + auth, ssh, key, loopback
+freehost setup    # choose a verified model; writes a local API key (0600) and harness config, with backups
+freehost models   # list supported models and their limits
+export FREEHOST_MODEL_ID=qwen3-4b-instruct-2507
+freehost start    # start the local API (auto-loads the API key) and provision Colab in the background
+```
+
+`freehost setup` merges config instead of overwriting: OpenCode keeps unrelated
+settings (previous file saved as `opencode.jsonc.freehost.bak`), Claude Code
+settings merge into the `env` block of `~/.claude/settings.json`. It is safe to
+re-run. The API key is stored at `~/.config/freehost/api-key` and never printed;
+harness requests must present it (`freehost start` loads it automatically).
+On Windows, point the OpenCode config at your Windows profile, e.g.
+`freehost setup --opencode-config-dir /mnt/c/Users/<you>/.config/opencode`.
+To stop everything: `freehost stop` (alias `down`) stops the server-side
+session handling via the CLI, and Ctrl-C/`freehost down` releases the Colab
+session; restore a harness config from its `.freehost.bak` file to uninstall.
 
 ### OpenCode
 
