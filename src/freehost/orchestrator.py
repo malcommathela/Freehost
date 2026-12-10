@@ -65,6 +65,7 @@ class ColabOrchestrator:
         self.log = logger or logging.getLogger("freehost")
         self.deployment: Deployment | None = None
         self._token = ""
+        self._recovery_lock = asyncio.Lock()
 
     async def start(self) -> Deployment:
         version = await asyncio.to_thread(self.colab.require_installed)
@@ -99,24 +100,36 @@ class ColabOrchestrator:
             ssh_key=self.settings.resolved_ssh_key(),
             colab_bin=self.settings.colab_bin,
         )
-        await asyncio.to_thread(tunnel.start)
-        await asyncio.to_thread(tunnel.wait_for_port, 30.0)
-
-        remote = RemoteInference(
-            base_url=f"http://127.0.0.1:{self.settings.remote_port}",
-            token=self._token,
-            model=self.settings.model,
-            model_id=self.settings.model_id,
-            timeout=self.settings.request_timeout,
-        )
+        remote: RemoteInference | None = None
         try:
+            await asyncio.to_thread(tunnel.start)
+            await asyncio.to_thread(tunnel.wait_for_port, 30.0)
+
+            remote = RemoteInference(
+                base_url=f"http://127.0.0.1:{self.settings.remote_port}",
+                token=self._token,
+                model=self.settings.model,
+                model_id=self.settings.model_id,
+                timeout=self.settings.request_timeout,
+            )
             await self._wait_ready(remote, self.settings.boot_timeout)
-        except Exception:
-            await asyncio.to_thread(self._diagnose, session.name)
-            await remote.close()
-            await asyncio.to_thread(tunnel.stop)
+        except BaseException:
+            if remote is not None:
+                try:
+                    await asyncio.to_thread(self._diagnose, session.name)
+                except BaseException:
+                    pass
+                try:
+                    await remote.close()
+                except BaseException:
+                    pass
+            try:
+                await asyncio.to_thread(tunnel.stop)
+            except BaseException:
+                pass
             raise
 
+        assert remote is not None
         self.deployment = Deployment(
             session=session,
             hardware=hardware,
@@ -141,6 +154,8 @@ class ColabOrchestrator:
             "FREEHOST_MODEL": self.settings.model,
             "FREEHOST_INFERENCE_TOKEN": token,
             "FREEHOST_REMOTE_PORT": str(self.settings.remote_port),
+            "FREEHOST_MAX_INPUT_TOKENS": str(self.settings.context_tokens),
+            "FREEHOST_MAX_OUTPUT_TOKENS": str(self.settings.output_tokens),
             "HF_HOME": f"{REMOTE_DIR}/hf",
             "PYTHONUNBUFFERED": "1",
         }
@@ -214,30 +229,31 @@ class ColabOrchestrator:
             self.log.warning("remote agent log tail:\n%s", output[-2000:])
 
     async def ensure_ready(self) -> Deployment:
-        deployment = self.deployment
-        if deployment is None:
-            raise RuntimeUnavailable("Colab runtime is not provisioned")
-        try:
-            state = await deployment.remote.health()
-            if state.get("status") == "ready":
-                return deployment
-        except FreeHostError:
-            pass
+        async with self._recovery_lock:
+            deployment = self.deployment
+            if deployment is None:
+                raise RuntimeUnavailable("Colab runtime is not provisioned")
+            try:
+                state = await deployment.remote.health()
+                if state.get("status") == "ready":
+                    return deployment
+            except FreeHostError:
+                pass
 
-        self.log.warning("remote health check failed; restarting the SSH tunnel")
-        await asyncio.to_thread(deployment.tunnel.stop)
-        await asyncio.to_thread(deployment.tunnel.start)
-        await asyncio.to_thread(deployment.tunnel.wait_for_port, 30.0)
-        try:
-            await self._wait_ready(deployment.remote, 60.0)
-        except FreeHostError as exc:
-            await asyncio.to_thread(self._diagnose, deployment.session.name)
-            raise RuntimeUnavailable(
-                "remote runtime was lost and could not be recovered. "
-                "Restart FreeHost to reprovision the Colab session. "
-                f"Details: {exc}"
-            ) from exc
-        return deployment
+            self.log.warning("remote health check failed; restarting the SSH tunnel")
+            await asyncio.to_thread(deployment.tunnel.stop)
+            await asyncio.to_thread(deployment.tunnel.start)
+            await asyncio.to_thread(deployment.tunnel.wait_for_port, 30.0)
+            try:
+                await self._wait_ready(deployment.remote, 60.0)
+            except FreeHostError as exc:
+                await asyncio.to_thread(self._diagnose, deployment.session.name)
+                raise RuntimeUnavailable(
+                    "remote runtime was lost and could not be recovered. "
+                    "Restart FreeHost to reprovision the Colab session. "
+                    f"Details: {exc}"
+                ) from exc
+            return deployment
 
     async def stop(self, *, stop_session: bool = False) -> None:
         deployment = self.deployment
@@ -262,6 +278,7 @@ class RuntimeManager:
         self.runtime: RemoteInference | None = None
         self.status = "idle"
         self.error: str | None = None
+        self.recovery_error: str | None = None
         self.state: dict = {}
         self._task: asyncio.Task | None = None
 
@@ -279,6 +296,8 @@ class RuntimeManager:
                 "model": self.settings.model,
             }
             self.status = "ready"
+            self.error = None
+            self.recovery_error = None
         except FreeHostError as exc:
             self.error = str(exc)
             self.status = "error"
@@ -297,7 +316,14 @@ class RuntimeManager:
             raise RuntimeUnavailable(self.error or "Colab runtime failed to start")
         if self.runtime is None:
             raise RuntimeUnavailable("Colab runtime is not available")
-        await self.orchestrator.ensure_ready()
+        try:
+            await self.orchestrator.ensure_ready()
+        except FreeHostError as exc:
+            self.status = "degraded"
+            self.recovery_error = str(exc)
+            raise
+        self.status = "ready"
+        self.recovery_error = None
         return self.runtime
 
     async def close(self) -> None:
