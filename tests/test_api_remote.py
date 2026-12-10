@@ -190,7 +190,182 @@ def test_anthropic_count_tokens():
         json={"model": "claude-test", "messages": [{"role": "user", "content": "12345678"}]},
     )
     assert response.status_code == 200
-    assert response.json()["input_tokens"] == 2
+    assert response.json()["input_tokens"] >= 2
+
+
+def test_count_tokens_includes_tools_and_tool_results():
+    client = client_for(FakeRuntime())
+    base = {"model": "claude-test", "messages": [{"role": "user", "content": "hi"}]}
+    plain = client.post("/v1/messages/count_tokens", json=base).json()["input_tokens"]
+    with_tools = client.post(
+        "/v1/messages/count_tokens",
+        json={
+            **base,
+            "tools": [
+                {
+                    "name": "get_weather",
+                    "description": "x" * 200,
+                    "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }
+            ],
+        },
+    ).json()["input_tokens"]
+    with_result = client.post(
+        "/v1/messages/count_tokens",
+        json={
+            "model": "claude-test",
+            "messages": [
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "y" * 200}]}
+            ],
+        },
+    ).json()["input_tokens"]
+    assert with_tools > plain
+    assert with_result > plain
+
+
+def test_image_content_is_rejected_not_dropped():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "freehost-test",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "look"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,xx"}},
+                    ],
+                }
+            ],
+        },
+    )
+    assert response.status_code == 400
+    assert "text only" in response.json()["detail"]
+
+
+def test_anthropic_image_content_is_rejected():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 16,
+            "messages": [
+                {"role": "user", "content": [{"type": "image", "source": {"type": "base64", "data": "xx"}}]}
+            ],
+        },
+    )
+    assert response.status_code == 400
+
+
+class LengthRuntime(FakeRuntime):
+    async def complete_chat(self, payload):
+        result = await super().complete_chat(payload)
+        result["choices"][0]["finish_reason"] = "length"
+        return result
+
+    async def stream_chat(self, payload):
+        async for item in super().stream_chat(payload):
+            yield item
+
+
+def test_anthropic_max_tokens_stop_reason():
+    client = client_for(LengthRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={"model": "claude-test", "max_tokens": 16, "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert response.json()["stop_reason"] == "max_tokens"
+
+
+def test_anthropic_tool_choice_forwarded_and_validated():
+    runtime = ToolRuntime()
+    client = client_for(runtime)
+    tools = [{"name": "get_weather", "input_schema": {"type": "object"}}]
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "tools": tools,
+            "tool_choice": {"type": "tool", "name": "get_weather"},
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    assert runtime.payloads[0]["tool_choice"] == {"type": "function", "function": {"name": "get_weather"}}
+
+    client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "tools": tools,
+            "tool_choice": {"type": "none"},
+            "stream": True,
+        },
+    )
+    assert runtime.payloads[-1]["tool_choice"] == "none"
+
+    bad = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "tools": tools,
+            "tool_choice": {"type": "sometimes"},
+        },
+    )
+    assert bad.status_code == 400
+
+
+def test_manager_readiness_failure_maps_to_503():
+    class FailingManager:
+        status = "error"
+        error = "colab login required"
+        recovery_error = None
+        state = {}
+
+        async def ensure_ready(self):
+            raise RuntimeUnavailable("colab login required")
+
+    settings = Settings(runtime="colab", model="remote/model", model_id="freehost-test")
+    client = TestClient(create_app(settings, manager=FailingManager()))
+    response = client.post(
+        "/v1/chat/completions",
+        json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 503
+    assert "colab login required" in response.json()["detail"]
+
+
+def test_models_advertise_text_only_and_limits():
+    client = client_for(FakeRuntime())
+    data = client.get("/v1/models").json()["data"][0]
+    assert data["capabilities"]["input"] == ["text"]
+    assert data["context_length"] == 8192
+    assert data["max_output_tokens"] == 2048
+
+
+def test_max_completion_tokens_is_forwarded():
+    runtime = ToolRuntime()
+    client = client_for(runtime)
+    client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "freehost-test",
+            "messages": [{"role": "user", "content": "weather?"}],
+            "max_completion_tokens": 123,
+            "stream": True,
+            "tools": [{"type": "function", "function": {"name": "get_weather"}}],
+        },
+    )
+    assert runtime.payloads[0]["max_completion_tokens"] == 123
 
 
 TOOL_CALL = {

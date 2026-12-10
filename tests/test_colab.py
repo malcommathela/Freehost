@@ -66,6 +66,42 @@ def test_ensure_session_creates_gpu_session():
     assert ("colab", "new", "-s", "freehost", "--gpu", "T4") in runner.calls
 
 
+def test_creation_conflict_never_stops_unowned_session():
+    runner = FakeRunner(
+        {
+            ("status", "-s", "freehost"): CommandResult(("colab", "status"), 2, "", "not found"),
+            ("new", "-s", "freehost", "--gpu", "T4"): CommandResult(
+                ("colab", "new"), 1, "", "session already active"
+            ),
+        }
+    )
+    with pytest.raises(ColabCommandError) as raised:
+        ColabCLI(runner=runner).ensure_session("freehost", "T4")
+    assert "will not stop a session it may not own" in str(raised.value)
+    assert not any(call[1] == "stop" for call in runner.calls)
+
+
+def test_creation_conflict_reuses_session_when_status_succeeds():
+    calls = []
+
+    class RaceRunner:
+        def run(self, args, *, timeout):
+            calls.append(tuple(args))
+            key = tuple(args[1:])
+            if key == ("status", "-s", "freehost"):
+                count = sum(1 for c in calls if c[1] == "status")
+                if count == 1:
+                    return CommandResult(tuple(args), 2, "", "not found")
+                return CommandResult(tuple(args), 0, "ready")
+            if key == ("new", "-s", "freehost", "--gpu", "T4"):
+                return CommandResult(tuple(args), 1, "", "already exists")
+            return CommandResult(tuple(args), 0)
+
+    session = ColabCLI(runner=RaceRunner()).ensure_session("freehost", "T4")
+    assert session.reused is True
+    assert not any(call[1] == "stop" for call in calls)
+
+
 def test_quota_failure_is_classified():
     runner = FakeRunner(
         {

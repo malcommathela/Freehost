@@ -11,6 +11,16 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def test_client_ignores_environment_proxy_settings():
+    remote = RemoteInference(
+        base_url="http://127.0.0.1:18080",
+        token="secret-token",
+        model="remote/model",
+        model_id="public-model",
+    )
+    assert remote._client._trust_env is False
+
+
 def test_iter_sse_parses_events():
     async def scenario():
         transport = httpx.MockTransport(

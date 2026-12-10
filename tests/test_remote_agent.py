@@ -64,7 +64,212 @@ def test_parse_tool_calls_ignores_malformed_and_unclosed_blocks():
     assert remote_agent.parse_tool_calls("<tool_call>{\"name\": \"x\"}")[1] == []
 
 
-def test_split_stream_text_holds_back_partial_markers_only():
-    assert remote_agent.split_stream_text("hello") == ("hello", "")
-    assert remote_agent.split_stream_text("hello<tool_ca") == ("hello", "<tool_ca")
-    assert remote_agent.split_stream_text("<tool_call") == ("", "<tool_call")
+def test_hold_back_partial_markers_and_stops():
+    assert remote_agent.hold_back("hello", ["<tool_call>", "STOP"]) == ("hello", "")
+    assert remote_agent.hold_back("hello<tool_ca", ["<tool_call>"]) == ("hello", "<tool_ca")
+    assert remote_agent.hold_back("ab STO", ["STOP"]) == ("ab ", "STO")
+
+
+def test_stream_filter_preserves_text_after_tool_block():
+    parser = remote_agent.StreamFilter([])
+    out = []
+    for piece in ["Before <tool_call>{\"name\": \"x\"}</tool_call> after", " done"]:
+        out.extend(parser.feed(piece))
+    out.extend(parser.flush())
+    assert "".join(out) == "Before  after done"
+    assert [c["function"]["name"] for c in parser.calls] == ["x"]
+
+
+def test_stream_filter_stops_at_stop_sequence_and_holds_partials():
+    parser = remote_agent.StreamFilter(["STOP"])
+    assert parser.feed("hello ST") == ["hello "]
+    assert parser.feed("OP trailing") == []
+    assert parser.stop_hit == "STOP"
+    assert parser.flush() == []
+
+
+def test_stream_filter_stop_inside_tool_block():
+    parser = remote_agent.StreamFilter(["STOP"])
+    parser.feed("<tool_call>{\"name\": \"x\"} STOP")
+    assert parser.stop_hit == "STOP"
+    assert parser.calls == []
+
+
+def chat_request(**kwargs):
+    payload = {"messages": [{"role": "user", "content": "hi"}]}
+    payload.update(kwargs)
+    return remote_agent.ChatRequest(**payload)
+
+
+TOOLS = [
+    {"type": "function", "function": {"name": "alpha"}},
+    {"type": "function", "function": {"name": "beta"}},
+]
+
+
+def test_tool_policy_none_disables_tools():
+    tools, mode, named = remote_agent.tool_policy(chat_request(tools=TOOLS, tool_choice="none"))
+    assert tools == [] and mode == "none" and named is None
+
+
+def test_tool_policy_named_selects_one_tool():
+    choice = {"type": "function", "function": {"name": "beta"}}
+    tools, mode, named = remote_agent.tool_policy(chat_request(tools=TOOLS, tool_choice=choice))
+    assert [t["function"]["name"] for t in tools] == ["beta"]
+    assert mode == "named" and named == "beta"
+
+
+def test_tool_policy_required_and_unknown_rejected():
+    tools, mode, _ = remote_agent.tool_policy(chat_request(tools=TOOLS, tool_choice="required"))
+    assert len(tools) == 2 and mode == "required"
+    import pytest
+
+    with pytest.raises(ValueError):
+        remote_agent.tool_policy(chat_request(tools=TOOLS, tool_choice="sometimes"))
+    with pytest.raises(ValueError):
+        remote_agent.tool_policy(
+            chat_request(tools=TOOLS, tool_choice={"type": "function", "function": {"name": "nope"}})
+        )
+
+
+def test_apply_tool_policy_filters_named_calls():
+    calls = [
+        {"function": {"name": "alpha"}},
+        {"function": {"name": "beta"}},
+    ]
+    assert remote_agent.apply_tool_policy(calls, "none", None) == []
+    assert remote_agent.apply_tool_policy(calls, "named", "beta") == [calls[1]]
+    assert remote_agent.apply_tool_policy(calls, "required", None) == calls
+
+
+def test_output_budget_reads_max_completion_tokens():
+    assert remote_agent.output_token_budget(chat_request(max_completion_tokens=77)) == 77
+    assert remote_agent.output_token_budget(chat_request(max_tokens=9)) == 9
+    assert remote_agent.output_token_budget(chat_request()) == 512
+    assert remote_agent.output_token_budget(chat_request(max_tokens=99999)) == 2048
+
+
+def test_template_messages_decode_string_arguments():
+    req = remote_agent.ChatRequest(
+        messages=[
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "c1", "type": "function", "function": {"name": "x", "arguments": '{"a": 1}'}}
+                ],
+            }
+        ]
+    )
+    prepared = remote_agent.template_messages(req)
+    assert prepared[0]["tool_calls"][0]["function"]["arguments"] == {"a": 1}
+    assert req.messages[0].tool_calls[0]["function"]["arguments"] == '{"a": 1}'
+
+
+def test_ensure_text_only_rejects_images():
+    import pytest
+
+    with pytest.raises(ValueError, match="text only"):
+        remote_agent.ensure_text_only([{"type": "image_url", "image_url": {"url": "x"}}])
+
+
+def fake_generation(request, out, cancel):
+    out.put(("delta", "hello"))
+    out.put(
+        (
+            "done",
+            {
+                "prompt_tokens": 3,
+                "completion_tokens": 1,
+                "tool_calls": 0,
+                "finish_reason": "length",
+                "stop_sequence": None,
+            },
+        )
+    )
+
+
+def test_remote_streaming_endpoint(monkeypatch):
+    monkeypatch.setattr(remote_agent, "_run_generation", fake_generation)
+    with TestClient(remote_agent.app) as client:
+        with client.stream(
+            "POST",
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": remote_agent.MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": True,
+            },
+        ) as response:
+            body = "".join(response.iter_text())
+    assert '"content": "hello"' in body
+    assert '"finish_reason": "length"' in body
+    assert "data: [DONE]" in body
+
+
+def test_remote_non_streaming_endpoint(monkeypatch):
+    monkeypatch.setattr(remote_agent, "_run_generation", fake_generation)
+    with TestClient(remote_agent.app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": remote_agent.MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_completion_tokens": 5,
+            },
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["choices"][0]["message"]["content"] == "hello"
+    assert payload["choices"][0]["finish_reason"] == "length"
+
+
+def test_remote_endpoint_rejects_image_and_bad_tool_choice(monkeypatch):
+    monkeypatch.setattr(remote_agent, "_run_generation", fake_generation)
+    with TestClient(remote_agent.app) as client:
+        image = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "messages": [
+                    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}
+                ]
+            },
+        )
+        assert image.status_code == 400
+        bad_choice = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "messages": [{"role": "user", "content": "hi"}],
+                "tools": TOOLS,
+                "tool_choice": "sometimes",
+            },
+        )
+        assert bad_choice.status_code == 400
+
+
+def test_collect_completion_cancels_on_disconnect():
+    import asyncio
+    import queue
+    import threading
+
+    class FakeRequest:
+        async def is_disconnected(self):
+            return True
+
+    events = queue.Queue()
+    cancel = threading.Event()
+
+    async def scenario():
+        return await remote_agent.collect_completion(FakeRequest(), events, cancel)
+
+    import pytest
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(scenario())
+    assert raised.value.status_code == 499
+    assert cancel.is_set()
