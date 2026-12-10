@@ -1,5 +1,7 @@
 # FreeHost
 
+<p align="center"><img src="docs/assets/logo.png" alt="FreeHost logo" width="420"></p>
+
 Local-first orchestration for using remote GPU runtimes as an AI backend.
 
 FreeHost turns a Google Colab GPU into an OpenAI-compatible and Anthropic-compatible
@@ -27,25 +29,7 @@ and what "supported" means here.
 
 ## How it works
 
-```text
-OpenCode / Claude Code / curl   (Windows or WSL)
-              |
-              |  HTTP on 127.0.0.1
-              v
-FreeHost local API   /v1/models, /v1/chat/completions, /v1/messages
-              |
-              |  orchestration: Colab CLI, upload, bootstrap, health, restart
-              v
-SSH-over-WebSocket tunnel   127.0.0.1:18080  ->  remote 127.0.0.1:18080
-              |
-              v
-Colab GPU VM
-  FastAPI inference agent (bearer token, loopback only)
-  Transformers + CUDA fp16
-              |
-              v
-Hugging Face model download into the VM disk (not local RAM)
-```
+<p align="center"><img src="docs/assets/system-architecture.png" alt="FreeHost system architecture: AI harnesses talk HTTP on 127.0.0.1 to the local FreeHost API, which orchestrates a Google Colab GPU VM over an SSH-over-WebSocket loopback tunnel; the remote agent serves model weights downloaded from Hugging Face on the VM" width="860"></p>
 
 Two independent security planes:
 
@@ -429,6 +413,10 @@ Manual smoke test against a real GPU:
 7. Multimodal translation and true incremental tool deltas — future.
 8. Better recovery from expired Colab sessions — future.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
-TBD. No license is granted until one is selected.
+MIT. See [LICENSE](LICENSE).
