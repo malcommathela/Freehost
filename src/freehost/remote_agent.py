@@ -57,6 +57,8 @@ class Message(BaseModel):
     model_config = ConfigDict(extra="allow")
     role: str
     content: Any = None
+    tool_calls: Any = None
+    tool_call_id: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -67,6 +69,9 @@ class ChatRequest(BaseModel):
     max_tokens: int | None = None
     temperature: float | None = None
     top_p: float | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+    stop: Any = None
 
 
 def flatten_content(content: Any) -> str:
@@ -79,6 +84,48 @@ def flatten_content(content: Any) -> str:
                 parts.append(part["text"])
         return "\n".join(parts)
     return ""
+
+
+TOOL_MARKER = "<tool_call>"
+TOOL_END = "</tool_call>"
+
+
+def parse_tool_calls(text: str) -> tuple[str, list[dict[str, Any]]]:
+    calls: list[dict[str, Any]] = []
+    remaining = text
+    while TOOL_MARKER in remaining:
+        before, _, rest = remaining.partition(TOOL_MARKER)
+        body, closed, after = rest.partition(TOOL_END)
+        if not closed:
+            break
+        remaining = before + after
+        try:
+            data = json.loads(body.strip())
+        except ValueError:
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("name"), str):
+            continue
+        arguments = data.get("arguments", {})
+        calls.append(
+            {
+                "id": f"call_{uuid.uuid4().hex[:24]}",
+                "type": "function",
+                "function": {
+                    "name": data["name"],
+                    "arguments": json.dumps(arguments, ensure_ascii=False),
+                },
+            }
+        )
+    return remaining.strip(), calls
+
+
+def split_stream_text(buffer: str) -> tuple[str, str]:
+    """Hold back any suffix that could be the start of a tool-call marker."""
+    marker = TOOL_MARKER
+    for size in range(min(len(buffer), len(marker) - 1), 0, -1):
+        if buffer.endswith(marker[:size]):
+            return buffer[:-size], buffer[-size:]
+    return buffer, ""
 
 
 def authorize(request: Request) -> None:
@@ -177,12 +224,22 @@ def _run_generation(
         from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
 
         assert _MODEL is not None and _TOKENIZER is not None
-        messages = [
-            {"role": message.role, "content": flatten_content(message.content)}
-            for message in request.messages
-        ]
+        messages = []
+        for message in request.messages:
+            entry: dict[str, Any] = {
+                "role": message.role,
+                "content": flatten_content(message.content),
+            }
+            if message.tool_calls:
+                entry["tool_calls"] = message.tool_calls
+            if message.tool_call_id:
+                entry["tool_call_id"] = message.tool_call_id
+            messages.append(entry)
+        template_kwargs: dict[str, Any] = {}
+        if request.tools:
+            template_kwargs["tools"] = request.tools
         prompt = _TOKENIZER.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
+            messages, tokenize=False, add_generation_prompt=True, **template_kwargs
         )
         inputs = _TOKENIZER(
             prompt,
@@ -223,25 +280,52 @@ def _run_generation(
         started = time.perf_counter()
         first_token_at = None
         pieces: list[str] = []
+        full: list[str] = []
+        buffer = ""
+        tool_mode = False
         worker.start()
         for text in streamer:
             if cancel.is_set():
                 break
-            if text:
-                if first_token_at is None:
-                    first_token_at = time.perf_counter()
-                pieces.append(text)
-                out.put(("delta", text))
+            if not text:
+                continue
+            if first_token_at is None:
+                first_token_at = time.perf_counter()
+            full.append(text)
+            if tool_mode:
+                buffer += text
+                continue
+            buffer += text
+            if TOOL_MARKER in buffer:
+                before, _, rest = buffer.partition(TOOL_MARKER)
+                if before:
+                    pieces.append(before)
+                    out.put(("delta", before))
+                buffer = rest
+                tool_mode = True
+                continue
+            safe, buffer = split_stream_text(buffer)
+            if safe:
+                pieces.append(safe)
+                out.put(("delta", safe))
         worker.join(timeout=30)
         if "error" in holder:
             raise holder["error"]
+        if not tool_mode and buffer:
+            pieces.append(buffer)
+            out.put(("delta", buffer))
+
+        raw_text = "".join(full)
+        _, tool_calls = parse_tool_calls(raw_text)
 
         outputs = holder.get("outputs")
         prompt_tokens = int(inputs["input_ids"].shape[1])
         if outputs is not None:
             completion_tokens = int(outputs.shape[1]) - prompt_tokens
         else:
-            completion_tokens = len(_TOKENIZER("".join(pieces), add_special_tokens=False)["input_ids"])
+            completion_tokens = len(
+                _TOKENIZER(raw_text, add_special_tokens=False)["input_ids"]
+            )
         finished = time.perf_counter()
         decode_s = max(finished - (first_token_at or started), 1e-6)
         stats = {
@@ -251,7 +335,10 @@ def _run_generation(
             "decode_tokens_per_s": round(max(completion_tokens, 0) / decode_s, 2),
             "total_ms": round((finished - started) * 1000, 1),
             "cancelled": cancel.is_set(),
+            "tool_calls": len(tool_calls),
         }
+        if tool_calls:
+            out.put(("tool_calls", tool_calls))
         out.put(("done", stats))
     except Exception as exc:
         out.put(("error", f"{type(exc).__name__}: {exc}"[:500]))
@@ -293,7 +380,15 @@ def stats() -> dict[str, Any]:
     return {"model": MODEL, "engine": ENGINE, "last": STATE["last"]}
 
 
-def _completion_payload(request: ChatRequest, text: str, stats: dict[str, Any]) -> dict[str, Any]:
+def _completion_payload(
+    request: ChatRequest,
+    text: str,
+    stats: dict[str, Any],
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "assistant", "content": text or None}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",
@@ -302,8 +397,8 @@ def _completion_payload(request: ChatRequest, text: str, stats: dict[str, Any]) 
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": text},
-                "finish_reason": "stop",
+                "message": message,
+                "finish_reason": "tool_calls" if tool_calls else "stop",
             }
         ],
         "usage": {
@@ -332,18 +427,21 @@ async def chat_completions(request: Request, body: ChatRequest):
 
     if not body.stream:
         pieces: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
         stats: dict[str, Any] = {}
         while True:
             kind, value = await asyncio.to_thread(events.get)
             if kind == "delta":
                 pieces.append(value)
+            elif kind == "tool_calls":
+                tool_calls = value
             elif kind == "done":
                 stats = value
                 break
             else:
                 raise HTTPException(status_code=502, detail=value)
         STATE["last"] = stats
-        return _completion_payload(body, "".join(pieces), stats)
+        return _completion_payload(body, "".join(pieces), stats, tool_calls)
 
     async def stream():
         sent_role = False
@@ -361,9 +459,18 @@ async def chat_completions(request: Request, body: ChatRequest):
                         yield sse(chunk({"role": "assistant", "content": ""}))
                         sent_role = True
                     yield sse(chunk({"content": value}))
+                elif kind == "tool_calls":
+                    if not sent_role:
+                        yield sse(chunk({"role": "assistant", "content": ""}))
+                        sent_role = True
+                    indexed = [
+                        {"index": index, **call} for index, call in enumerate(value)
+                    ]
+                    yield sse(chunk({"tool_calls": indexed}))
                 elif kind == "done":
                     STATE["last"] = value
-                    final = chunk({}, "stop")
+                    finish = "tool_calls" if value.get("tool_calls") else "stop"
+                    final = chunk({}, finish)
                     final["usage"] = {
                         "prompt_tokens": value.get("prompt_tokens", 0),
                         "completion_tokens": value.get("completion_tokens", 0),

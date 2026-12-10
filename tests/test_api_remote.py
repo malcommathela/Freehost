@@ -191,3 +191,168 @@ def test_anthropic_count_tokens():
     )
     assert response.status_code == 200
     assert response.json()["input_tokens"] == 2
+
+
+TOOL_CALL = {
+    "id": "call_test_1",
+    "type": "function",
+    "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"},
+}
+
+
+class ToolRuntime(FakeRuntime):
+    def __init__(self) -> None:
+        super().__init__()
+        self.payloads = []
+
+    async def stream_chat(self, payload):
+        self.payloads.append(payload)
+        yield {
+            "id": "chatcmpl-tool",
+            "object": "chat.completion.chunk",
+            "model": "remote/model",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"tool_calls": [{"index": 0, **TOOL_CALL}]},
+                    "finish_reason": None,
+                }
+            ],
+        }
+        yield {
+            "id": "chatcmpl-tool",
+            "object": "chat.completion.chunk",
+            "model": "remote/model",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        }
+
+    async def complete_chat(self, payload):
+        return {
+            "id": "chatcmpl-tool",
+            "object": "chat.completion",
+            "model": "remote/model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [TOOL_CALL],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        }
+
+
+def test_openai_tool_calls_are_forwarded_with_finish_reason():
+    runtime = ToolRuntime()
+    client = client_for(runtime)
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "freehost-test",
+            "messages": [{"role": "user", "content": "weather?"}],
+            "stream": True,
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "get_weather", "parameters": {"type": "object"}},
+                }
+            ],
+        },
+    )
+    body = response.text
+    assert '"tool_calls"' in body
+    assert '"name": "get_weather"' in body
+    assert '"finish_reason": "tool_calls"' in body
+    assert runtime.payloads[0]["tools"][0]["function"]["name"] == "get_weather"
+
+
+def test_anthropic_tool_use_is_returned_as_content_blocks():
+    client = client_for(ToolRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "tools": [
+                {
+                    "name": "get_weather",
+                    "description": "Get weather",
+                    "input_schema": {"type": "object"},
+                }
+            ],
+        },
+    )
+    body = response.json()
+    assert body["stop_reason"] == "tool_use"
+    block = body["content"][0]
+    assert block["type"] == "tool_use"
+    assert block["name"] == "get_weather"
+    assert block["input"] == {"city": "Paris"}
+
+
+def test_anthropic_stream_emits_tool_use_blocks():
+    client = client_for(ToolRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "tools": [{"name": "get_weather", "input_schema": {"type": "object"}}],
+            "stream": True,
+        },
+    )
+    events = parse_sse(response.text)
+    starts = [
+        payload
+        for kind, payload in events
+        if kind == "content_block_start"
+        and payload["content_block"]["type"] == "tool_use"
+    ]
+    assert starts and starts[0]["content_block"]["name"] == "get_weather"
+    deltas = [
+        payload
+        for kind, payload in events
+        if kind == "content_block_delta"
+        and payload["delta"]["type"] == "input_json_delta"
+    ]
+    assert deltas and "Paris" in deltas[0]["delta"]["partial_json"]
+    stop = [payload for kind, payload in events if kind == "message_delta"][0]
+    assert stop["delta"]["stop_reason"] == "tool_use"
+
+
+def test_anthropic_tool_result_messages_are_translated_to_tool_role():
+    runtime = ToolRuntime()
+    client = client_for(runtime)
+    client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 64,
+            "messages": [
+                {"role": "user", "content": "weather?"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "tool_use", "id": "call_1", "name": "get_weather", "input": {"city": "Paris"}}
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "call_1", "content": "sunny"}
+                    ],
+                },
+            ],
+            "stream": True,
+        },
+    )
+    messages = runtime.payloads[0]["messages"]
+    assert messages[1]["tool_calls"][0]["id"] == "call_1"
+    assert messages[2] == {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}

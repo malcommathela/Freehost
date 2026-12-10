@@ -31,6 +31,8 @@ class Message(BaseModel):
     model_config = ConfigDict(extra="allow")
     role: str
     content: Any = None
+    tool_calls: Any = None
+    tool_call_id: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -40,6 +42,9 @@ class ChatRequest(BaseModel):
     stream: bool = False
     temperature: float | None = None
     max_tokens: int | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+    stop: Any = None
 
 
 class AnthropicMessage(BaseModel):
@@ -71,6 +76,101 @@ def flatten_content(content: Any) -> str:
                 parts.append(part["text"])
         return "\n".join(parts)
     return ""
+
+
+def openai_tools_from_anthropic(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    converted: list[dict[str, Any]] = []
+    for tool in tools or []:
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            continue
+        function: dict[str, Any] = {"name": tool["name"]}
+        if isinstance(tool.get("description"), str):
+            function["description"] = tool["description"]
+        if isinstance(tool.get("input_schema"), dict):
+            function["parameters"] = tool["input_schema"]
+        converted.append({"type": "function", "function": function})
+    return converted
+
+
+def anthropic_messages_to_openai(
+    messages: list["AnthropicMessage"], system: Any
+) -> list[dict[str, Any]]:
+    converted: list[dict[str, Any]] = []
+    system_text = flatten_content(system)
+    if system_text:
+        converted.append({"role": "system", "content": system_text})
+    for message in messages:
+        content = message.content
+        if isinstance(content, str) or content is None:
+            converted.append(
+                {"role": message.role, "content": flatten_content(content)}
+            )
+            continue
+        if not isinstance(content, list):
+            converted.append({"role": message.role, "content": ""})
+            continue
+        texts = [
+            block["text"]
+            for block in content
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        ]
+        if message.role == "assistant":
+            entry: dict[str, Any] = {
+                "role": "assistant",
+                "content": "\n".join(texts),
+            }
+            calls = [
+                {
+                    "id": block.get("id"),
+                    "type": "function",
+                    "function": {
+                        "name": block.get("name"),
+                        "arguments": json.dumps(block.get("input") or {}),
+                    },
+                }
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "tool_use"
+            ]
+            if calls:
+                entry["tool_calls"] = calls
+            converted.append(entry)
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                converted.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": block.get("tool_use_id"),
+                        "content": flatten_content(block.get("content")),
+                    }
+                )
+        if texts:
+            converted.append({"role": "user", "content": "\n".join(texts)})
+    return converted
+
+
+def anthropic_tool_blocks(message: dict[str, Any]) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    text = message.get("content")
+    if isinstance(text, str) and text:
+        blocks.append({"type": "text", "text": text})
+    for call in message.get("tool_calls") or []:
+        function = call.get("function") or {}
+        try:
+            arguments = json.loads(function.get("arguments") or "{}")
+        except ValueError:
+            arguments = {}
+        blocks.append(
+            {
+                "type": "tool_use",
+                "id": call.get("id"),
+                "name": function.get("name"),
+                "input": arguments if isinstance(arguments, dict) else {},
+            }
+        )
+    return blocks
 
 
 def sse_event(event: str, payload: dict[str, Any]) -> str:
@@ -155,10 +255,18 @@ def create_app(
 
     def build_chat_payload(request: ChatRequest) -> dict[str, Any]:
         payload = request.model_dump(exclude_none=True)
-        payload["messages"] = [
-            {"role": message.role, "content": flatten_content(message.content)}
-            for message in request.messages
-        ]
+        messages = []
+        for message in request.messages:
+            entry: dict[str, Any] = {
+                "role": message.role,
+                "content": flatten_content(message.content),
+            }
+            if message.tool_calls:
+                entry["tool_calls"] = message.tool_calls
+            if message.tool_call_id:
+                entry["tool_call_id"] = message.tool_call_id
+            messages.append(entry)
+        payload["messages"] = messages
         if manager is not None:
             payload["model"] = settings.model
         return payload
@@ -210,14 +318,7 @@ def create_app(
     @app.post("/v1/messages")
     async def anthropic_messages(request: AnthropicRequest, http_request: Request):
         r = await active_runtime()
-        messages: list[dict[str, Any]] = []
-        system = flatten_content(request.system)
-        if system:
-            messages.append({"role": "system", "content": system})
-        for message in request.messages:
-            messages.append(
-                {"role": message.role, "content": flatten_content(message.content)}
-            )
+        messages = anthropic_messages_to_openai(request.messages, request.system)
         payload: dict[str, Any] = {
             "model": settings.model if manager is not None else model_id(),
             "messages": messages,
@@ -228,6 +329,11 @@ def create_app(
             payload["temperature"] = request.temperature
         if request.top_p is not None:
             payload["top_p"] = request.top_p
+        if request.stop_sequences:
+            payload["stop"] = request.stop_sequences
+        tools = openai_tools_from_anthropic(request.tools)
+        if tools:
+            payload["tools"] = tools
 
         message_id = f"msg_{uuid.uuid4().hex}"
         if not request.stream:
@@ -236,14 +342,19 @@ def create_app(
             except FreeHostError as exc:
                 raise _http_error(exc) from exc
             choice = result["choices"][0]
+            blocks = anthropic_tool_blocks(choice["message"])
             usage = result.get("usage", {})
             return {
                 "id": message_id,
                 "type": "message",
                 "role": "assistant",
                 "model": model_id(),
-                "content": [{"type": "text", "text": choice["message"]["content"]}],
-                "stop_reason": "end_turn",
+                "content": blocks or [{"type": "text", "text": ""}],
+                "stop_reason": (
+                    "tool_use"
+                    if any(block["type"] == "tool_use" for block in blocks)
+                    else "end_turn"
+                ),
                 "stop_sequence": None,
                 "usage": {
                     "input_tokens": usage.get("prompt_tokens", 0),
@@ -261,6 +372,7 @@ def create_app(
 
         async def events() -> AsyncIterator[str]:
             output_tokens = 0
+            tool_calls: list[dict[str, Any]] = []
             yield sse_event(
                 "message_start",
                 {
@@ -300,6 +412,8 @@ def create_app(
                                 "delta": {"type": "text_delta", "text": text},
                             },
                         )
+                    for call in delta.get("tool_calls") or []:
+                        tool_calls.append(call)
                     usage = item.get("usage")
                     if usage:
                         output_tokens = usage.get("completion_tokens", output_tokens)
@@ -314,11 +428,44 @@ def create_app(
             yield sse_event(
                 "content_block_stop", {"type": "content_block_stop", "index": 0}
             )
+            for position, call in enumerate(tool_calls, start=1):
+                function = call.get("function") or {}
+                yield sse_event(
+                    "content_block_start",
+                    {
+                        "type": "content_block_start",
+                        "index": position,
+                        "content_block": {
+                            "type": "tool_use",
+                            "id": call.get("id"),
+                            "name": function.get("name"),
+                            "input": {},
+                        },
+                    },
+                )
+                yield sse_event(
+                    "content_block_delta",
+                    {
+                        "type": "content_block_delta",
+                        "index": position,
+                        "delta": {
+                            "type": "input_json_delta",
+                            "partial_json": function.get("arguments") or "{}",
+                        },
+                    },
+                )
+                yield sse_event(
+                    "content_block_stop",
+                    {"type": "content_block_stop", "index": position},
+                )
             yield sse_event(
                 "message_delta",
                 {
                     "type": "message_delta",
-                    "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                    "delta": {
+                        "stop_reason": "tool_use" if tool_calls else "end_turn",
+                        "stop_sequence": None,
+                    },
                     "usage": {"output_tokens": output_tokens},
                 },
             )
