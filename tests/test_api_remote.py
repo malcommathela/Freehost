@@ -278,7 +278,7 @@ def test_context_budget_rejects_oversized_anthropic_request():
         json={
             "model": "claude-test",
             "max_tokens": 64,
-            "messages": [{"role": "user", "content": "x" * 40000}],
+            "messages": [{"role": "user", "content": "x" * 80000}],
         },
     )
     assert response.status_code == 400
@@ -300,7 +300,7 @@ def test_context_budget_includes_anthropic_tool_results():
                         {
                             "type": "tool_result",
                             "tool_use_id": "c1",
-                            "content": "y" * 40000,
+                            "content": "y" * 80000,
                         }
                     ],
                 },
@@ -483,7 +483,7 @@ def test_models_advertise_text_only_and_limits():
     client = client_for(FakeRuntime())
     data = client.get("/v1/models").json()["data"][0]
     assert data["capabilities"]["input"] == ["text"]
-    assert data["context_length"] == 8192
+    assert data["context_length"] == 16384
     assert data["max_output_tokens"] == 2048
 
 

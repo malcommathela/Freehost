@@ -16,7 +16,7 @@
         "qwen2.5-1.5b-instruct": {
           "name": "Qwen2.5 1.5B Instruct (Colab)",
           "limit": {
-            "context": 8192,
+            "context": 16384,
             "output": 2048
           },
           "capabilities": {
@@ -29,7 +29,7 @@
         "qwen2.5-3b-instruct": {
           "name": "Qwen2.5 3B Instruct (Colab)",
           "limit": {
-            "context": 8192,
+            "context": 16384,
             "output": 2048
           },
           "capabilities": {
