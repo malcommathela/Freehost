@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hmac
 import json
 import logging
 import time
@@ -339,8 +340,26 @@ def create_app(
             }
         return {"status": "ok", "ready": True, "runtime": "mock", "model": mock.name if mock else None}
 
+    def require_api_key(request: Request) -> None:
+        if not settings.api_key:
+            return
+        presented = ""
+        authorization = request.headers.get("authorization", "")
+        scheme, _, value = authorization.partition(" ")
+        if scheme.lower() == "bearer" and value:
+            presented = value
+        else:
+            presented = request.headers.get("x-api-key", "")
+        if not presented or not hmac.compare_digest(presented, settings.api_key):
+            raise HTTPException(
+                status_code=401,
+                detail="invalid or missing FreeHost API key",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     @app.get("/v1/models")
-    async def models() -> dict[str, Any]:
+    async def models(request: Request) -> dict[str, Any]:
+        require_api_key(request)
         return {
             "object": "list",
             "data": [
@@ -389,6 +408,7 @@ def create_app(
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: ChatRequest, http_request: Request):
+        require_api_key(http_request)
         requested = request.model or model_id()
         if requested not in allowed_models():
             raise HTTPException(status_code=404, detail=f"Unknown model: {requested}")
@@ -439,6 +459,7 @@ def create_app(
 
     @app.post("/v1/messages")
     async def anthropic_messages(request: AnthropicRequest, http_request: Request):
+        require_api_key(http_request)
         try:
             r = await runtime_or_http_error()
             ensure_text_only(request.system)
@@ -621,7 +642,8 @@ def create_app(
         )
 
     @app.post("/v1/messages/count_tokens")
-    async def count_tokens(request: AnthropicRequest) -> dict[str, int]:
+    async def count_tokens(request: AnthropicRequest, http_request: Request) -> dict[str, int]:
+        require_api_key(http_request)
         try:
             ensure_text_only(request.system)
             messages = anthropic_messages_to_openai(request.messages, request.system)

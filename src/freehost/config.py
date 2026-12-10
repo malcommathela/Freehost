@@ -26,6 +26,13 @@ def model_profile(model_id: str) -> ModelProfile | None:
     return MODEL_PROFILES.get(model_id)
 
 
+def freehost_config_dir() -> Path:
+    override = os.getenv("FREEHOST_CONFIG_DIR")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".config" / "freehost"
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
@@ -42,6 +49,7 @@ class Settings:
     request_timeout: float = 300.0
     context_tokens: int = 32768
     output_tokens: int = 2048
+    api_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -77,6 +85,7 @@ class Settings:
             request_timeout=float(os.getenv("FREEHOST_REQUEST_TIMEOUT", "300")),
             context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", default_context)),
             output_tokens=int(os.getenv("FREEHOST_OUTPUT_TOKENS", default_output)),
+            api_key=os.getenv("FREEHOST_API_KEY", ""),
         )
 
     def resolved_ssh_key(self) -> Path:
