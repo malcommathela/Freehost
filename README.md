@@ -92,10 +92,15 @@ owner-only permissions. Treat that file as a credential.
 Then install FreeHost:
 
 ```bash
-python -m venv ~/.venvs/freehost
+uv venv ~/.venvs/freehost
 source ~/.venvs/freehost/bin/activate
-python -m pip install -e ".[dev]"
+uv pip install -e ".[dev]"
 ```
+
+On a stock WSL2 Ubuntu, `python -m venv` can fail because `ensurepip` is not
+installed; the `uv` route above avoids that. If you prefer the standard
+library, install the `python3-venv` package first (`sudo apt install
+python3-venv`), then `python -m venv ~/.venvs/freehost` works as expected.
 
 Keep that virtual environment active for the commands below, so `freehost`,
 `pytest`, and `python scripts/measure_stream.py` all resolve to the installed
@@ -338,6 +343,14 @@ Manual smoke test against a real GPU:
   sees it slightly later than a native provider would send it.
 - **1.5B is unreliable at tool selection.** It can produce a tool call, but with a
   large schema it often picks the wrong tool. Use 3B or larger for agent loops.
+- **OpenCode + 3B may not terminate cleanly.** The bash tool executes and its
+  output returns, but the model can loop generating summary-style text instead of
+  finishing (observed twice in repeat verification, 2026-12-10; an earlier run
+  completed in ~31 s). Claude Code completed the same kind of turn cleanly. See
+  [docs/harness-compatibility.md](docs/harness-compatibility.md).
+- **A stopped session may come back CPU-only.** If a reused session has no GPU,
+  FreeHost fails fast and asks you to run `freehost down`, then start again to
+  provision a GPU session.
 - **Free-tier Colab allows one SSH session.** A one-shot `colab ssh` command fails
   while the tunnel is open (`HTTP 429`). FreeHost therefore launches the agent and
   runs diagnostics through the Jupyter kernel, not a second SSH session. If a

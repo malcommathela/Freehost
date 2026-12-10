@@ -56,6 +56,30 @@ finishes rather than token by token, and Claude Code prints an
 `unrecognized_model` context-window warning for non-Claude model IDs while still
 working.
 
+## Repeat verification after PR #4 merge (2026-12-10)
+
+Environment: Windows 11 + WSL2 Ubuntu, `google-colab-cli` 0.8.1, Colab free-tier
+T4, Qwen2.5-1.5B-Instruct and Qwen2.5-3B-Instruct (fp16), OpenCode 1.18.35,
+Claude Code 2.1.337. Installed from a fresh `uv` virtual environment following
+only the README; the full test suite (81 tests) passed in that clean
+environment. Note: `python -m venv` fails on a stock WSL2 Ubuntu without the
+`python3-venv` package (`ensurepip` missing); the README now documents the
+`uv` route.
+
+| Check | Result |
+|---|---|
+| Fresh provision to ready (1.5B) | ~90 s; 3B ~110 s including weight download |
+| Streaming (`scripts/measure_stream.py`) | 86 incremental chunks; 96 tokens; remote TTFT 1.8 s; remote decode 23.5 tokens/s |
+| Cancellation | Client closed after 5 chunks in 1.1 s; `/health` stayed `ready`; next request succeeded |
+| Tunnel recovery | SSH tunnel process killed; next request recovered automatically and returned 200 |
+| Runtime loss | Session stopped externally and tunnel killed: request returned 503 after the recovery attempt; `/health` reported `degraded` with `recovery_error`. Note the VM kept serving while the SSH tunnel stayed open, and passive `/health` status stays `ready` until a request probes the runtime |
+| Reused stopped session | A stopped session can come back as a CPU-only IDLE runtime; model load then exceeds the boot timeout. FreeHost now fails fast for a reused session with no GPU and tells the user to run `freehost down` and restart |
+| Claude Code 2.1.337 tool turn (3B) | Completed cleanly: `Bash` ran `echo claude-tool-test`, reply was only the output; expected `unrecognized_model` warning (it assumes a 1M context, larger than the real 8192) |
+| OpenCode 1.18.35 tool turn (3B) | Bash tool executed the echo command correctly and the output came back, but the model then looped — repeatedly generating summary-style text and re-running/rewriting files — and did not terminate; the run was killed after over 7 minutes on two attempts. An earlier run (pre-remediation config) completed the same kind of turn in 31.4 s, so termination is unreliable with this model/harness combination, not a protocol failure: the tool-call round trip itself works |
+
+Stop/restart left no orphaned tunnel, SSH, or proxy processes, and the Colab
+session was released afterwards.
+
 ## Responsibility split
 
 | Concern | Owner |
