@@ -118,7 +118,7 @@ class ReadyColab:
     def hardware(self, name):
         from freehost.colab import Hardware
 
-        return Hardware(None, None, None, None, None, None)
+        return Hardware("Tesla T4", 15360, 0, None, None, None)
 
     def exec_shell(self, session, script, timeout=120.0):
         return self.Result()
@@ -253,6 +253,24 @@ def test_concurrent_recovery_restarts_tunnel_once():
     scenario_result = asyncio.run(scenario())
     assert len(scenario_result) == 2
     assert FakeTunnel.starts == 1
+
+
+def test_reused_cpu_session_fails_fast_with_down_instructions():
+    class CpuColab(ReadyColab):
+        uploads = []
+
+        def hardware(self, name):
+            from freehost.colab import Hardware
+
+            return Hardware(None, None, None, None, None, None)
+
+        def upload(self, session, local_path, remote_path):
+            type(self).uploads.append(remote_path)
+
+    orchestrator = ColabOrchestrator(Settings(), colab=CpuColab())
+    with pytest.raises(RuntimeUnavailable, match="freehost down"):
+        asyncio.run(orchestrator.start())
+    assert CpuColab.uploads == []
 
 
 def test_manager_rejects_requests_before_provisioning_finishes():

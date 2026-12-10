@@ -86,6 +86,12 @@ class ColabOrchestrator:
             self.log.info(
                 "Remote GPU: %s (%s MiB VRAM)", hardware.gpu_name, hardware.vram_total_mb
             )
+        elif session.reused:
+            raise RuntimeUnavailable(
+                "the existing Colab session has no GPU; it may have been stopped and "
+                "come back as a CPU runtime. Run `freehost down` to release it, then "
+                "start FreeHost again to provision a GPU session."
+            )
         else:
             self.log.warning("No GPU is visible on the Colab runtime; inference will be slow")
 
