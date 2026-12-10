@@ -457,6 +457,28 @@ def test_manager_readiness_failure_maps_to_503():
     assert "colab login required" in response.json()["detail"]
 
 
+def test_health_performs_real_readiness_probe():
+    from freehost.orchestrator import RuntimeManager
+    from freehost.errors import TunnelError
+
+    class Probe:
+        recovering = False
+
+        async def probe(self, timeout=3.0):
+            raise TunnelError("remote unreachable")
+
+    settings = Settings(runtime="colab", model="remote/model", model_id="freehost-test")
+    manager = RuntimeManager(settings)
+    manager.orchestrator = Probe()
+    manager.runtime = object()
+    manager.status = "ready"
+    client = TestClient(create_app(settings, manager=manager))
+    body = client.get("/health").json()
+    assert body["status"] == "degraded"
+    assert body["ready"] is False
+    assert "remote unreachable" in body["recovery_error"]
+
+
 def test_models_advertise_text_only_and_limits():
     client = client_for(FakeRuntime())
     data = client.get("/v1/models").json()["data"][0]

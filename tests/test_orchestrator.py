@@ -273,6 +273,116 @@ def test_reused_cpu_session_fails_fast_with_down_instructions():
     assert CpuColab.uploads == []
 
 
+class ProbeOrchestrator:
+    def __init__(self):
+        self.mode = "ok"
+        self.calls = 0
+        self.recovering = False
+
+    async def probe(self, timeout=3.0):
+        self.calls += 1
+        if self.mode == "fail":
+            from freehost.errors import TunnelError
+
+            raise TunnelError("remote unreachable")
+        if self.mode == "slow":
+            await asyncio.sleep(10)
+        if self.mode == "loading":
+            return {"status": "loading"}
+        return {"status": "ready"}
+
+    async def ensure_ready(self):
+        return None
+
+    async def stop(self):
+        pass
+
+
+def probe_manager(mode="ok"):
+    manager = RuntimeManager(Settings(runtime="colab"))
+    fake = ProbeOrchestrator()
+    fake.mode = mode
+    manager.orchestrator = fake
+    manager.runtime = object()
+    manager.status = "ready"
+    return manager, fake
+
+
+def test_readiness_probe_failure_clears_stale_ready_then_recovers():
+    manager, fake = probe_manager("fail")
+    snapshot = asyncio.run(manager.readiness())
+    assert snapshot["status"] == "degraded"
+    assert snapshot["ready"] is False
+    assert "remote unreachable" in snapshot["recovery_error"]
+    fake.mode = "ok"
+    snapshot = asyncio.run(manager.readiness())
+    assert snapshot["status"] == "ready"
+    assert snapshot["ready"] is True
+    assert snapshot["recovery_error"] is None
+
+
+def test_readiness_remote_not_ready_payload_is_degraded():
+    manager, _fake = probe_manager("loading")
+    snapshot = asyncio.run(manager.readiness())
+    assert snapshot["status"] == "degraded"
+    assert snapshot["ready"] is False
+    assert "loading" in snapshot["recovery_error"]
+
+
+def test_readiness_probe_timeout_is_degraded():
+    manager, _fake = probe_manager("slow")
+    snapshot = asyncio.run(manager.readiness(timeout=0.1))
+    assert snapshot["status"] == "degraded"
+    assert "timed out" in snapshot["recovery_error"]
+
+
+def test_readiness_during_recovery_reports_not_ready_without_probing():
+    manager, fake = probe_manager()
+    fake.recovering = True
+    snapshot = asyncio.run(manager.readiness())
+    assert snapshot["ready"] is False
+    assert snapshot["recovering"] is True
+    assert fake.calls == 0
+    assert manager.status == "ready"
+
+
+def test_readiness_while_starting_does_not_probe():
+    manager, fake = probe_manager()
+    manager.status = "starting"
+    snapshot = asyncio.run(manager.readiness())
+    assert snapshot["status"] == "starting"
+    assert snapshot["ready"] is False
+    assert fake.calls == 0
+
+
+def test_concurrent_readiness_probes_are_serialized():
+    manager, fake = probe_manager()
+
+    async def scenario():
+        return await asyncio.gather(
+            manager.readiness(), manager.readiness(), manager.readiness()
+        )
+
+    results = asyncio.run(scenario())
+    assert all(item["ready"] for item in results)
+    assert fake.calls == 3
+
+
+def test_readiness_cancellation_leaves_state_unchanged():
+    manager, _fake = probe_manager("slow")
+
+    async def scenario():
+        task = asyncio.create_task(manager.readiness(timeout=30.0))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert manager.status == "ready"
+    assert manager.recovery_error is None
+
+
 def test_manager_rejects_requests_before_provisioning_finishes():
     manager = RuntimeManager(Settings(runtime="colab"))
     manager.orchestrator = FailingOrchestrator()

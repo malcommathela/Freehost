@@ -328,18 +328,16 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, Any]:
         if manager is not None:
+            snapshot = await manager.readiness()
             return {
-                "status": manager.status,
                 "runtime": "colab",
                 "model": settings.model_id,
                 "session": settings.colab_session,
-                "error": manager.error,
-                "recovery_error": manager.recovery_error,
                 "context_tokens": settings.context_tokens,
                 "output_tokens": settings.output_tokens,
-                **manager.state,
+                **snapshot,
             }
-        return {"status": "ok", "runtime": "mock", "model": mock.name if mock else None}
+        return {"status": "ok", "ready": True, "runtime": "mock", "model": mock.name if mock else None}
 
     @app.get("/v1/models")
     async def models() -> dict[str, Any]:

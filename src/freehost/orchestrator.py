@@ -261,6 +261,16 @@ class ColabOrchestrator:
                 ) from exc
             return deployment
 
+    async def probe(self, timeout: float = 3.0) -> dict:
+        deployment = self.deployment
+        if deployment is None:
+            raise RuntimeUnavailable("Colab runtime is not provisioned")
+        return await deployment.remote.health(timeout=timeout)
+
+    @property
+    def recovering(self) -> bool:
+        return self._recovery_lock.locked()
+
     async def stop(self, *, stop_session: bool = False) -> None:
         deployment = self.deployment
         self.deployment = None
@@ -287,6 +297,7 @@ class RuntimeManager:
         self.recovery_error: str | None = None
         self.state: dict = {}
         self._task: asyncio.Task | None = None
+        self._probe_lock = asyncio.Lock()
 
     def start_background(self) -> None:
         self.status = "starting"
@@ -312,6 +323,57 @@ class RuntimeManager:
             self.error = f"{type(exc).__name__}: {exc}"
             self.status = "error"
             self.log.exception("unexpected Colab provisioning failure")
+
+    def _snapshot(self) -> dict:
+        return {
+            "status": self.status,
+            "ready": self.status == "ready",
+            "error": self.error,
+            "recovery_error": self.recovery_error,
+            **self.state,
+        }
+
+    async def readiness(self, timeout: float = 3.0) -> dict:
+        if self.status != "ready" and self.status != "degraded":
+            return self._snapshot()
+        if self.runtime is None:
+            self.status = "degraded"
+            self.recovery_error = "Colab runtime is not available"
+            return self._snapshot()
+        if self.orchestrator.recovering:
+            snapshot = self._snapshot()
+            snapshot["ready"] = False
+            snapshot["recovering"] = True
+            return snapshot
+        async with self._probe_lock:
+            if self.orchestrator.recovering:
+                snapshot = self._snapshot()
+                snapshot["ready"] = False
+                snapshot["recovering"] = True
+                return snapshot
+            try:
+                state = await asyncio.wait_for(
+                    self.orchestrator.probe(timeout=timeout), timeout + 1.0
+                )
+            except (TimeoutError, asyncio.TimeoutError):
+                self.status = "degraded"
+                self.recovery_error = (
+                    f"readiness probe timed out after {timeout + 1.0:.1f}s"
+                )
+                return self._snapshot()
+            except FreeHostError as exc:
+                self.status = "degraded"
+                self.recovery_error = str(exc)
+                return self._snapshot()
+            remote_status = state.get("status")
+            if remote_status == "ready":
+                self.status = "ready"
+                self.recovery_error = None
+            else:
+                self.status = "degraded"
+                self.recovery_error = f"remote reported status '{remote_status}'"
+                self.error = self.error if remote_status != "error" else str(state.get("error"))
+            return self._snapshot()
 
     async def ensure_ready(self) -> RemoteInference:
         if self.status == "starting":
