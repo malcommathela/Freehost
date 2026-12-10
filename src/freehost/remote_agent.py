@@ -272,9 +272,44 @@ def earliest_stop(buffer: str, stops: list[str]) -> tuple[int, str] | None:
     return best
 
 
+def parse_fenced_tool_call(segment: str, allowed_names: set[str]) -> dict[str, Any] | None:
+    text = segment.strip()
+    if text.startswith("```"):
+        newline = text.find("\n")
+        if newline == -1:
+            return None
+        text = text[newline + 1 :]
+    if text.endswith("```"):
+        text = text[: -len("```")]
+    try:
+        data = json.loads(text.strip())
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    name = data.get("name") or data.get("function")
+    if not isinstance(name, str) or name not in allowed_names:
+        return None
+    arguments = data.get("arguments", {})
+    if isinstance(arguments, str):
+        try:
+            decoded = json.loads(arguments)
+        except ValueError:
+            decoded = arguments
+        arguments = decoded if isinstance(decoded, dict) else {}
+    if not isinstance(arguments, dict):
+        arguments = {}
+    return {
+        "id": f"call_{uuid.uuid4().hex[:24]}",
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+    }
+
+
 class StreamFilter:
-    def __init__(self, stops: list[str]) -> None:
+    def __init__(self, stops: list[str], tool_names: Any = ()) -> None:
         self.stops = stops
+        self.tool_names = {name for name in tool_names if isinstance(name, str)}
         self.buffer = ""
         self.tool_buffer = ""
         self.in_tool = False
@@ -324,6 +359,25 @@ class StreamFilter:
                 self.stop_hit = stop[1]
                 self.buffer = ""
                 break
+            if self.tool_names:
+                fence = self.buffer.find("```")
+                if fence != -1:
+                    close = self.buffer.find("```", fence + 3)
+                    if close == -1:
+                        if fence:
+                            outputs.append(self.buffer[:fence])
+                            self.buffer = self.buffer[fence:]
+                        break
+                    segment = self.buffer[fence : close + 3]
+                    if fence:
+                        outputs.append(self.buffer[:fence])
+                    call = parse_fenced_tool_call(segment, self.tool_names)
+                    if call is not None:
+                        self.calls.append(call)
+                    else:
+                        outputs.append(segment)
+                    self.buffer = self.buffer[close + 3 :]
+                    continue
             safe, keep = hold_back(self.buffer, [TOOL_MARKER, *self.stops])
             if safe:
                 outputs.append(safe)
@@ -339,6 +393,11 @@ class StreamFilter:
             return []
         text = self.buffer
         self.buffer = ""
+        if self.tool_names and text.strip().startswith("```"):
+            call = parse_fenced_tool_call(text, self.tool_names)
+            if call is not None:
+                self.calls.append(call)
+                return []
         return [text] if text else []
 
 
@@ -489,7 +548,10 @@ def _run_generation(
         first_token_at = None
         pieces: list[str] = []
         raw_parts: list[str] = []
-        parser = StreamFilter(stops)
+        parser = StreamFilter(
+            stops,
+            [(tool.get("function") or {}).get("name") for tool in tools],
+        )
         worker.start()
 
         def emit(text: str) -> None:
