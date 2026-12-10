@@ -32,7 +32,7 @@ import uvicorn
 MODEL = os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
 TOKEN = os.getenv("FREEHOST_INFERENCE_TOKEN", "")
 ENGINE = "transformers"
-MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "8192"))
+MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "32768"))
 MAX_OUTPUT_TOKENS = int(os.getenv("FREEHOST_MAX_OUTPUT_TOKENS", "2048"))
 DEFAULT_MAX_NEW_TOKENS = 512
 
@@ -142,6 +142,14 @@ def tool_policy(request: ChatRequest) -> tuple[list[dict[str, Any]], str, str | 
         if kind in {"auto", "required"}:
             return tools, kind, None
     raise ValueError("unsupported tool_choice")
+
+
+def check_context_budget(prompt_tokens: int, max_new_tokens: int, budget: int) -> None:
+    if prompt_tokens + max_new_tokens > budget:
+        raise ValueError(
+            f"input of {prompt_tokens} tokens plus {max_new_tokens} output tokens "
+            f"exceeds the {budget}-token context budget; request rejected, not truncated"
+        )
 
 
 def output_token_budget(request: ChatRequest) -> int:
@@ -438,12 +446,7 @@ def _run_generation(
         prompt = _TOKENIZER.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True, **template_kwargs
         )
-        inputs = _TOKENIZER(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=MAX_INPUT_TOKENS,
-        ).to(_MODEL.device)
+        inputs = _TOKENIZER(prompt, return_tensors="pt").to(_MODEL.device)
 
         stops = stop_sequences(request.stop)
         halt = threading.Event()
@@ -456,6 +459,9 @@ def _run_generation(
             _TOKENIZER, skip_prompt=True, skip_special_tokens=True, timeout=600.0
         )
         max_new_tokens = output_token_budget(request)
+        check_context_budget(
+            int(inputs["input_ids"].shape[1]), max_new_tokens, MAX_INPUT_TOKENS
+        )
         temperature = request.temperature if request.temperature is not None else 0.7
         generate_kwargs: dict[str, Any] = {
             **inputs,

@@ -64,10 +64,10 @@ class RemoteInference:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"}
 
-    async def health(self) -> dict[str, Any]:
+    async def health(self, timeout: float = 10.0) -> dict[str, Any]:
         try:
             response = await self._client.get(
-                "/health", headers=self._headers(), timeout=10.0
+                "/health", headers=self._headers(), timeout=timeout
             )
         except httpx.HTTPError as exc:
             raise TunnelError(

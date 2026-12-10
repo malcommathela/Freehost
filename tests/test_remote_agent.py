@@ -251,6 +251,17 @@ def test_remote_endpoint_rejects_image_and_bad_tool_choice(monkeypatch):
         assert bad_choice.status_code == 400
 
 
+def test_check_context_budget_boundaries():
+    import pytest
+
+    remote_agent.check_context_budget(8191, 1, 8192)
+    remote_agent.check_context_budget(100, 8092, 8192)
+    with pytest.raises(ValueError, match="not truncated"):
+        remote_agent.check_context_budget(8192, 1, 8192)
+    with pytest.raises(ValueError, match="context budget"):
+        remote_agent.check_context_budget(100, 8093, 8192)
+
+
 def test_collect_completion_cancels_on_disconnect():
     import asyncio
     import queue

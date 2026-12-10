@@ -17,7 +17,7 @@ class Settings:
     ssh_key: str = "~/.ssh/id_ed25519"
     boot_timeout: float = 300.0
     request_timeout: float = 300.0
-    context_tokens: int = 8192
+    context_tokens: int = 32768
     output_tokens: int = 2048
 
     @classmethod
@@ -35,7 +35,7 @@ class Settings:
             ssh_key=os.getenv("FREEHOST_SSH_KEY", "~/.ssh/id_ed25519"),
             boot_timeout=float(os.getenv("FREEHOST_BOOT_TIMEOUT", "300")),
             request_timeout=float(os.getenv("FREEHOST_REQUEST_TIMEOUT", "300")),
-            context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", "8192")),
+            context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", "32768")),
             output_tokens=int(os.getenv("FREEHOST_OUTPUT_TOKENS", "2048")),
         )
 

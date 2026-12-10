@@ -243,6 +243,30 @@ def estimate_tokens(messages: list[dict[str, Any]], tools: Any = None) -> int:
     return max(1, len(serialized) // 4 + 4 * len(messages))
 
 
+DEFAULT_OUTPUT_BUDGET = 512
+
+
+def enforce_context_budget(
+    settings: Settings,
+    messages: list[dict[str, Any]],
+    tools: Any,
+    requested_output: int | None,
+) -> int:
+    if requested_output is not None and requested_output < 1:
+        raise InvalidRequest("output token budget must be at least 1")
+    effective_output = min(
+        requested_output or DEFAULT_OUTPUT_BUDGET, settings.output_tokens
+    )
+    estimated_input = estimate_tokens(messages, tools)
+    if estimated_input + effective_output > settings.context_tokens:
+        raise InvalidRequest(
+            f"estimated input of {estimated_input} tokens plus {effective_output} output "
+            f"tokens exceeds the {settings.context_tokens}-token context budget; "
+            "shorten the conversation or reduce tool schemas"
+        )
+    return effective_output
+
+
 def sse_event(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -304,18 +328,16 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, Any]:
         if manager is not None:
+            snapshot = await manager.readiness()
             return {
-                "status": manager.status,
                 "runtime": "colab",
                 "model": settings.model_id,
                 "session": settings.colab_session,
-                "error": manager.error,
-                "recovery_error": manager.recovery_error,
                 "context_tokens": settings.context_tokens,
                 "output_tokens": settings.output_tokens,
-                **manager.state,
+                **snapshot,
             }
-        return {"status": "ok", "runtime": "mock", "model": mock.name if mock else None}
+        return {"status": "ok", "ready": True, "runtime": "mock", "model": mock.name if mock else None}
 
     @app.get("/v1/models")
     async def models() -> dict[str, Any]:
@@ -348,6 +370,12 @@ def create_app(
                 entry["tool_call_id"] = message.tool_call_id
             messages.append(entry)
         payload["messages"] = messages
+        enforce_context_budget(
+            settings,
+            messages,
+            payload.get("tools"),
+            payload.get("max_completion_tokens") or payload.get("max_tokens"),
+        )
         if manager is not None:
             payload["model"] = settings.model
         return payload
@@ -415,12 +443,16 @@ def create_app(
             ensure_text_only(request.system)
             messages = anthropic_messages_to_openai(request.messages, request.system)
             choice = openai_tool_choice(request.tool_choice)
+            tools = openai_tools_from_anthropic(request.tools)
+            effective_output = enforce_context_budget(
+                settings, messages, tools, request.max_tokens
+            )
         except FreeHostError as exc:
             raise _http_error(exc) from exc
         payload: dict[str, Any] = {
             "model": settings.model if manager is not None else model_id(),
             "messages": messages,
-            "max_tokens": min(request.max_tokens, settings.output_tokens),
+            "max_tokens": effective_output,
             "stream": request.stream,
         }
         if request.temperature is not None:
@@ -429,7 +461,6 @@ def create_app(
             payload["top_p"] = request.top_p
         if request.stop_sequences:
             payload["stop"] = request.stop_sequences
-        tools = openai_tools_from_anthropic(request.tools)
         if tools:
             payload["tools"] = tools
             if choice is not None:
