@@ -199,11 +199,18 @@ class ColabCLI:
 
         text = result.output.lower()
         if "already exists" in text or "already active" in text:
-            self._run("stop", "-s", name, timeout=120.0)
-            retry = self._run("new", "-s", name, "--gpu", gpu, timeout=600.0)
-            if retry.returncode == 0:
-                return Session(name=name, reused=False)
-            self._raise_for("session creation", retry)
+            existing = self.session(name)
+            if existing is not None:
+                return existing
+            detail = redact(result.output)[:300]
+            raise ColabCommandError(
+                "session creation",
+                result.returncode,
+                "the session name is already claimed but is not answering status checks. "
+                "FreeHost will not stop a session it may not own. Inspect it with "
+                f"`colab status -s {name}` or clear it explicitly with `freehost down`. "
+                f"Details: {detail}",
+            )
 
         self._raise_for("session creation", result)
 

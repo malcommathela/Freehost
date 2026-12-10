@@ -57,6 +57,7 @@ class RemoteInference:
         self._client = client or httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(timeout, connect=10.0),
+            trust_env=False,
         )
         self._owns_client = client is None
 

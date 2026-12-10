@@ -152,6 +152,9 @@ class SSHTunnel:
                 process.kill()
                 process.wait(timeout=5)
         self.process = None
+        if self._reader is not None:
+            self._reader.join(timeout=2)
+            self._reader = None
 
     def __enter__(self) -> "SSHTunnel":
         self.start()
