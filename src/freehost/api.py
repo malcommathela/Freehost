@@ -348,6 +348,7 @@ def create_app(
                     "id": model_id(),
                     "object": "model",
                     "owned_by": "freehost",
+                    "hf_model": settings.model,
                     "context_length": settings.context_tokens,
                     "max_output_tokens": settings.output_tokens,
                     "capabilities": {"input": ["text"], "output": ["text"], "tools": True},

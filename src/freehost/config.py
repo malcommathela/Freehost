@@ -4,6 +4,30 @@ from pathlib import Path
 
 
 @dataclass(frozen=True)
+class ModelProfile:
+    model_id: str
+    hf_id: str
+    context_tokens: int = 32768
+    output_tokens: int = 2048
+
+
+MODEL_PROFILES: dict[str, ModelProfile] = {
+    profile.model_id: profile
+    for profile in (
+        ModelProfile("qwen2.5-1.5b-instruct", "Qwen/Qwen2.5-1.5B-Instruct"),
+        ModelProfile("qwen2.5-3b-instruct", "Qwen/Qwen2.5-3B-Instruct"),
+        ModelProfile("qwen3-4b-instruct-2507", "Qwen/Qwen3-4B-Instruct-2507"),
+        ModelProfile("qwen2.5-coder-3b-instruct", "Qwen/Qwen2.5-Coder-3B-Instruct"),
+        ModelProfile("phi-4-mini-instruct", "microsoft/Phi-4-mini-instruct"),
+    )
+}
+
+
+def model_profile(model_id: str) -> ModelProfile | None:
+    return MODEL_PROFILES.get(model_id)
+
+
+@dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
     port: int = 8787
@@ -22,6 +46,23 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        model_id = os.getenv("FREEHOST_MODEL_ID", "qwen2.5-1.5b-instruct")
+        profile = MODEL_PROFILES.get(model_id)
+        explicit_model = os.getenv("FREEHOST_MODEL")
+        if profile is None and explicit_model is None and "FREEHOST_MODEL_ID" in os.environ:
+            supported = ", ".join(sorted(MODEL_PROFILES))
+            raise ValueError(
+                f"unknown FREEHOST_MODEL_ID '{model_id}'; supported models: {supported} "
+                "(or set FREEHOST_MODEL explicitly for a custom Hugging Face model)"
+            )
+        if explicit_model is not None:
+            model = explicit_model
+        elif profile is not None:
+            model = profile.hf_id
+        else:
+            model = "Qwen/Qwen2.5-1.5B-Instruct"
+        default_context = str(profile.context_tokens) if profile else "32768"
+        default_output = str(profile.output_tokens) if profile else "2048"
         return cls(
             host=os.getenv("FREEHOST_HOST", "127.0.0.1"),
             port=int(os.getenv("FREEHOST_PORT", "8787")),
@@ -29,14 +70,14 @@ class Settings:
             colab_bin=os.getenv("FREEHOST_COLAB_BIN", "colab"),
             colab_session=os.getenv("FREEHOST_COLAB_SESSION", "freehost"),
             colab_gpu=os.getenv("FREEHOST_COLAB_GPU", "T4"),
-            model=os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-1.5B-Instruct"),
-            model_id=os.getenv("FREEHOST_MODEL_ID", "qwen2.5-1.5b-instruct"),
+            model=model,
+            model_id=model_id,
             remote_port=int(os.getenv("FREEHOST_REMOTE_PORT", "18080")),
             ssh_key=os.getenv("FREEHOST_SSH_KEY", "~/.ssh/id_ed25519"),
             boot_timeout=float(os.getenv("FREEHOST_BOOT_TIMEOUT", "300")),
             request_timeout=float(os.getenv("FREEHOST_REQUEST_TIMEOUT", "300")),
-            context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", "32768")),
-            output_tokens=int(os.getenv("FREEHOST_OUTPUT_TOKENS", "2048")),
+            context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", default_context)),
+            output_tokens=int(os.getenv("FREEHOST_OUTPUT_TOKENS", default_output)),
         )
 
     def resolved_ssh_key(self) -> Path:
