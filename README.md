@@ -1,82 +1,378 @@
 # FreeHost
 
-**FreeHost connects existing AI harnesses to local or remote model runtimes.**
+Local-first orchestration for using remote GPU runtimes as an AI backend.
 
-FreeHost is a local-first model backend and compute-orchestration service. Users continue using the AI harnesses they already know—initial targets are **Claude Code** and **OpenCode**. FreeHost is not a coding-agent harness, IDE, chat UI, or replacement for those tools.
+FreeHost turns a Google Colab GPU into an OpenAI-compatible and Anthropic-compatible
+endpoint on your own machine. It handles the GPU runtime lifecycle, the secure data
+path, and the protocol translation. The external agent harness (OpenCode, Claude
+Code, any OpenAI client) stays unchanged and runs its own agent loop and tools.
 
-## User experience
+**Status: end-to-end proof.** A real `Qwen/Qwen2.5-1.5B-Instruct` (and 3B for tool
+use) running on a Colab T4 streams tokens through the local API, and OpenCode and
+Claude Code both complete real tool-executing turns against it. See
+[Verified against a real runtime](#verified-against-a-real-runtime) and the
+[compatibility matrix](#compatibility-matrix) for exact versions and limits.
 
-1. User starts FreeHost locally (Windows support initially uses WSL2).
-2. User configures a supported AI harness to use FreeHost as its model provider.
-3. FreeHost selects a model runtime, provisions/monitors compute, and routes inference.
-4. Generated output streams back to the harness.
-5. The external harness retains its own agent loop, tools, approvals, filesystem/terminal access, and workflow.
+## Product boundary
 
-## Architecture
+FreeHost is a model backend and compute-orchestration layer for existing AI
+harnesses. It is not a harness, IDE, chat UI, or replacement for OpenCode, Claude
+Code, or any other client.
+
+The harness keeps its agent loop, tools, approvals, filesystem and terminal access,
+and user experience. FreeHost provides the local API, runtime selection, Colab
+lifecycle, the secure data path, streaming, and protocol translation. See
+[docs/harness-compatibility.md](docs/harness-compatibility.md) for what was tested
+and what "supported" means here.
+
+## How it works
 
 ```text
-Claude Code / OpenCode / compatible clients
-                    |
-                    v
-          Local FreeHost API (WSL2)
-                    |
-          Orchestration service
-             +------+------+
-             |             |
-        Runtime harness   Harness compatibility
-        + Colab CLI       + provider/API tests
-        + Local runtime
-             |
-      Secure inference data plane
-             |
-        Colab instance
-        + Colibri (candidate)
-        + Hugging Face CLI
-             |
-      Hugging Face model storage
+OpenCode / Claude Code / curl   (Windows or WSL)
+              |
+              |  HTTP on 127.0.0.1
+              v
+FreeHost local API   /v1/models, /v1/chat/completions, /v1/messages
+              |
+              |  orchestration: Colab CLI, upload, bootstrap, health, restart
+              v
+SSH-over-WebSocket tunnel   127.0.0.1:18080  ->  remote 127.0.0.1:18080
+              |
+              v
+Colab GPU VM
+  FastAPI inference agent (bearer token, loopback only)
+  Transformers + CUDA fp16
+              |
+              v
+Hugging Face model download into the VM disk (not local RAM)
 ```
 
-There are two meanings of harness:
-- **External AI harnesses:** Claude Code, OpenCode, and other user-facing agent tools. FreeHost integrates with them; it does not reimplement them.
-- **FreeHost runtime harness/adapters:** internal components that manage compute providers and inference servers, starting with Google Colab CLI and an optional local runtime.
+Two independent security planes:
 
-## Principles
+1. **Control plane** — the official `google-colab-cli` owns Google OAuth, session
+   creation, and the WebSocket-backed SSH proxy. Its credentials never reach the
+   local API or the remote agent.
+2. **Inference data plane** — FreeHost mints a random bearer token
+   (`secrets.token_urlsafe(32)`), uploads it to the VM in a mode-600 env file, and
+   requires it on every remote request. The remote agent binds `127.0.0.1` only, so
+   the token is not reachable without the tunnel.
 
-- Integrate with existing harnesses; do not build another agent.
-- Keep the orchestration service local and provider-neutral.
-- Use WSL2 as the initial Windows integration path.
-- Treat Colab as the first compute provider, not the only one.
-- Stream model output incrementally.
-- Verify each harness independently; an OpenAI-compatible endpoint does not guarantee full feature compatibility.
-- Be explicit that Colab sessions can expire, disconnect, or be preempted.
+The local API always binds loopback. There is no public endpoint, tunnel, or
+unauthenticated route.
 
-## Proof of concept
+## Requirements
 
-1. Integrate Google Colab CLI from WSL2 for authentication, provisioning, status, and teardown.
-2. Bootstrap and health-check a remote inference server.
-3. Establish a private, authenticated inference data path.
-4. Stream real model output through FreeHost into OpenCode and Claude Code.
-5. Verify required harness capabilities and document limitations.
+- WSL2 (Ubuntu) or Linux/macOS. The Colab CLI does not support native Windows.
+- [uv](https://docs.astral.sh/uv/) or any Python 3.10+ environment.
+- A Google account with Colab GPU access.
+- An ed25519 SSH key (`ssh-keygen -t ed25519`). The Colab embedded sshd rejects
+  RSA keys.
 
-The existing mock API is a development aid, not the goal. Prioritize the real Colab-backed end-to-end path. Do not assume Colab CLI authentication secures the inference API or that SSH ProxyCommand automatically provides HTTP port forwarding.
+## Install
 
-## Security
+```bash
+uv tool install google-colab-cli
+colab sessions        # interactive OAuth; approve in a browser
+```
 
-- Never commit provider credentials or tokens.
-- Bind the local API to loopback by default.
-- Do not expose unauthenticated public inference ports or tunnels.
-- Keep control-plane credentials separate from inference data-plane credentials.
-- Avoid logging prompts, completions, or secrets by default.
+The CLI stores the OAuth token in the system keyring. On a headless WSL install
+with no Secret Service, point `keyring` at its plaintext file backend instead of
+failing:
 
-## Non-goals
+```bash
+mkdir -p ~/.config/python_keyring
+printf '[backend]\ndefault-keyring=keyrings.alt.file.PlaintextKeyring\n' \
+  > ~/.config/python_keyring/keyringrc.cfg
+uv pip install --python ~/.local/share/uv/tools/google-colab-cli/bin/python keyrings.alt
+```
 
-- Building or replacing a coding-agent harness.
-- Promising always-on production hosting through Colab.
-- Assuming every harness supports identical API features.
-- Assuming Hugging Face model weights are transparently streamed into local memory.
+This stores the token in `~/.local/share/python_keyring/keyring_pass.cfg` with
+owner-only permissions. Treat that file as a credential.
 
-See [Architecture](docs/architecture.md) and [Harness compatibility](docs/harness-compatibility.md).
+Then install FreeHost:
+
+```bash
+python -m venv ~/.venvs/freehost
+source ~/.venvs/freehost/bin/activate
+python -m pip install -e ".[dev]"
+```
+
+Keep that virtual environment active for the commands below, so `freehost`,
+`pytest`, and `python scripts/measure_stream.py` all resolve to the installed
+environment. If you prefer not to activate it, call the executables directly, for
+example `~/.venvs/freehost/bin/freehost serve`.
+
+## Quick start
+
+```bash
+export FREEHOST_RUNTIME=colab
+export FREEHOST_COLAB_BIN="$HOME/.local/bin/colab"
+freehost serve
+```
+
+Provisioning runs in the background so the API answers immediately:
+
+```bash
+curl http://127.0.0.1:8787/health
+# {"status":"starting","runtime":"colab",...}
+
+# when status becomes "ready":
+curl http://127.0.0.1:8787/v1/models
+
+curl -N http://127.0.0.1:8787/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"qwen2.5-1.5b-instruct",
+       "messages":[{"role":"user","content":"hello"}],
+       "stream":true}'
+```
+
+`freehost status` prints the live Colab session hardware. `freehost down` stops the
+managed session.
+
+Measure streaming and see remote-side timings:
+
+```bash
+python scripts/measure_stream.py
+```
+
+## Harness configuration
+
+### OpenCode
+
+OpenCode 1.x uses the `provider` map; OpenCode 2 uses `providers`. Both are in
+`examples/`. Merge the one that matches your installed version into
+`~/.config/opencode/opencode.jsonc` and keep the rest of the file. OpenCode 1.x:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "freehost/qwen2.5-1.5b-instruct",
+  "provider": {
+    "freehost": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "FreeHost",
+      "options": {
+        "baseURL": "http://127.0.0.1:8787/v1",
+        "apiKey": "freehost-local"
+      },
+      "models": {
+        "qwen2.5-1.5b-instruct": {
+          "name": "Qwen2.5 1.5B Instruct (Colab)"
+        }
+      }
+    }
+  }
+}
+```
+
+OpenCode 2:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "freehost/qwen2.5-1.5b-instruct",
+  "providers": {
+    "freehost": {
+      "name": "FreeHost",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8787/v1",
+        "apiKey": "freehost-local"
+      },
+      "models": {
+        "qwen2.5-1.5b-instruct": {
+          "name": "Qwen2.5 1.5B Instruct (Colab)"
+        }
+      }
+    }
+  }
+}
+```
+
+Config reloads live. Run `/models`, pick `FreeHost`, and use it normally. The
+`apiKey` value is ignored by FreeHost; it exists only because the provider package
+expects a credential field.
+
+Verified with OpenCode 1.18.35: `opencode run -m
+freehost/qwen2.5-1.5b-instruct "..."` returned a real completion in 18.8 s, and a
+bash-tool turn against Qwen2.5-3B ran `echo opencode-3b-tool` and reported the
+output in 31.4 s. Requests appear in the FreeHost log as
+`POST /v1/chat/completions`.
+
+### Claude Code
+
+Claude Code speaks the Anthropic Messages API, which FreeHost serves at
+`/v1/messages`:
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
+export ANTHROPIC_AUTH_TOKEN=freehost-local
+export ANTHROPIC_MODEL=qwen2.5-1.5b-instruct
+claude
+```
+
+`examples/claude-code.env` contains the full set, including
+`ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+
+For tool-driven turns use the 3B model, which follows tool instructions much more
+reliably than 1.5B:
+
+```bash
+export FREEHOST_MODEL=Qwen/Qwen2.5-3B-Instruct
+export FREEHOST_MODEL_ID=qwen2.5-3b-instruct
+export ANTHROPIC_MODEL=qwen2.5-3b-instruct
+```
+
+Claude Code warns that it does not know the context window for a non-Claude model
+ID; the request still succeeds.
+
+Verified with Claude Code 2.1.337: a plain `claude -p` turn returned the model's
+answer in 5.1 s, and a `--allowedTools "Bash"` turn ran `echo claude-tool-test` and
+reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
+
+### Compatibility matrix
+
+| Capability | OpenCode 1.18.35 | Claude Code 2.1.337 |
+|---|---|---|
+| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | `ANTHROPIC_BASE_URL` |
+| Endpoint used | `/v1/chat/completions` | `/v1/messages` (stream) |
+| Streaming output | Yes, incremental | Yes, incremental |
+| Multi-turn roles | Yes | Yes |
+| Model selection | `provider/model` | `ANTHROPIC_MODEL` |
+| Tool calls | Yes, harness executed `bash` | Yes, harness executed `Bash` |
+| Tool results returned | Yes (OpenAI `role: tool`) | Yes (`tool_result` translated) |
+| Cancellation | Client close stops generation | Client close stops generation |
+| Runtime loss | `503` with reason | `503` with reason |
+| Context-window warning | N/A | Warns for non-Claude IDs |
+| Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B |
+
+Tool calls are parsed from the model's `<tool_call>` block and emitted as one
+OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation
+finishes, not token by token. Harnesses accept this, but a tool call is not visible
+until the model stops generating.
+
+The same results, with the required-test checklist and reproduction notes, are in
+[docs/harness-compatibility.md](docs/harness-compatibility.md).
+
+The 1.5B model can emit a tool call but often picks the wrong tool from a large
+schema (for example, Claude Code's 14-tool set); that is a model-capability limit,
+not a protocol failure. Use 3B or larger for real tool loops.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FREEHOST_HOST` | `127.0.0.1` | Local API bind address |
+| `FREEHOST_PORT` | `8787` | Local API port |
+| `FREEHOST_RUNTIME` | `mock` | `mock` or `colab` |
+| `FREEHOST_COLAB_BIN` | `colab` | Path to the Colab CLI |
+| `FREEHOST_COLAB_SESSION` | `freehost` | Managed session name |
+| `FREEHOST_COLAB_GPU` | `T4` | `T4`, `L4`, `G4`, `A100`, `H100` |
+| `FREEHOST_MODEL` | `Qwen/Qwen2.5-1.5B-Instruct` | Hugging Face repo |
+| `FREEHOST_MODEL_ID` | `qwen2.5-1.5b-instruct` | ID exposed by the local API |
+| `FREEHOST_REMOTE_PORT` | `18080` | Loopback port on both ends |
+| `FREEHOST_SSH_KEY` | `~/.ssh/id_ed25519` | Key used for the SSH proxy |
+| `FREEHOST_BOOT_TIMEOUT` | `300` | Seconds to wait for the model |
+| `FREEHOST_REQUEST_TIMEOUT` | `300` | Per-request streaming timeout |
+| `FREEHOST_CONTEXT_TOKENS` | `8192` | Input budget advertised to harnesses and enforced remotely |
+| `FREEHOST_OUTPUT_TOKENS` | `2048` | Max generated tokens per request |
+
+`FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
+
+## Verified against a real runtime
+
+Run on 2026-12-09/10 with `google-colab-cli` 0.8.1, a T4 session, and
+`Qwen/Qwen2.5-1.5B-Instruct` (fp16, Transformers 5.24.1, torch 2.14.1+cu130).
+Tool turns used `Qwen/Qwen2.5-3B-Instruct` on the same T4.
+
+| Measurement | Result |
+|---|---|
+| Cold provision to ready (fresh session, 1.5B download + load) | 64 s wall, 45 s model load |
+| Warm restart (cached weights, 1.5B) | 12.9 s model load |
+| 3B model load (fresh download) | 73.6 s |
+| VRAM after 1.5B load | 3.2 GB of 14.9 GB |
+| Time to first token through the local API | 2.4 s |
+| Remote decode throughput | 21.5 tokens/s (96-token reply, 1.5B) |
+| Streaming granularity | 86 incremental chunks |
+| Client cancellation | closed after 5 chunks in 1.2 s; next request returned `ok` |
+| Anthropic `/v1/messages` stream | 16 events, first delta at 1.0 s |
+| OpenAI tool call (stream and non-stream) | `finish_reason=tool_calls`, correct arguments |
+| Anthropic tool call | one `tool_use` block, `stop_reason=tool_use` |
+| OpenCode 1.18.35 plain turn | 18.8 s |
+| OpenCode 1.18.35 bash-tool turn (3B) | 31.4 s, command executed |
+| Claude Code 2.1.337 plain turn | 5.1 s, exit 0 |
+| Claude Code 2.1.337 Bash-tool turn (3B) | 16.4 s, command executed, exit 0 |
+
+An earlier run measured 1.65 s TTFT and 27.6 tokens/s; Colab's shared T4 makes
+throughput vary between runs.
+
+The remote reported `device=cuda`, `gpu=Tesla T4`. Port forwarding was verified
+separately by serving a directory over HTTP inside the VM and fetching it through
+the tunnel from WSL2.
+
+## Testing
+
+```bash
+pytest
+```
+
+CI runs the same suite on Linux for Python 3.10 and 3.12. The suite mocks the Colab
+CLI and the remote model, so it needs no Google account, GPU, or network.
+
+Manual smoke test against a real GPU:
+
+1. `colab sessions` once, to authenticate.
+2. Start `freehost serve` with `FREEHOST_RUNTIME=colab`.
+3. Wait for `/health` to report `"status":"ready"`.
+4. `python scripts/measure_stream.py` — confirm multiple chunks and a non-zero TTFT.
+5. Interrupt the client mid-stream; `/health` should stay `ready` and the next
+   request should succeed.
+6. `freehost down` to release the GPU.
+
+## Limitations
+
+- **Text only.** No images, audio, or embeddings. One model per process; switching
+  models requires a restart.
+- **Tool calls are not incremental.** A tool call is parsed from the model's
+  `<tool_call>` output and sent as one delta after generation ends, so the harness
+  sees it slightly later than a native provider would send it.
+- **1.5B is unreliable at tool selection.** It can produce a tool call, but with a
+  large schema it often picks the wrong tool. Use 3B or larger for agent loops.
+- **Free-tier Colab allows one SSH session.** A one-shot `colab ssh` command fails
+  while the tunnel is open (`HTTP 429`). FreeHost therefore launches the agent and
+  runs diagnostics through the Jupyter kernel, not a second SSH session. If a
+  previous SSH client died, `colab ssh --force` clears the stale session.
+- **Colab sessions expire.** Recovery currently means restarting FreeHost; the
+  tunnel is restarted automatically, but a stopped VM needs reprovisioning.
+- **Colibri was evaluated and rejected for this proof.** It targets very large MoE
+  models, requires roughly 22 GB of disk and a C/CUDA/Vulkan build, and is not a
+  simple path for a 1.5B model on a T4. Transformers is the implemented engine.
+- **Self-signed/in-memory keyring.** On a headless WSL box the OAuth token lives in
+  a plaintext keyring file; protect it like any other credential.
+
+## Security principles
+
+- Never commit Google credentials, Hugging Face tokens, API keys, or runtime
+  secrets. `.env`, tokens, and keys are gitignored.
+- Bind to `127.0.0.1` by default and refuse any non-loopback bind address: the
+  unauthenticated local API must never be reachable from the network. Put an
+  authenticated proxy in front of it if you need remote access.
+- Keep control-plane OAuth separate from the inference bearer token.
+- Do not log prompts, completions, or credentials.
+- No public tunnel. The remote agent listens on loopback and requires a bearer
+  token.
+
+## Roadmap
+
+1. ~~Local streaming contract.~~ Done (mock runtime).
+2. ~~Colab CLI harness.~~ Done (detect, auth state, provision, inspect, stop).
+3. ~~Remote runtime bootstrap.~~ Done (upload, env, health, restart).
+4. ~~Secure transport.~~ Done (authenticated SSH-over-WebSocket loopback forward).
+5. ~~End-to-end streaming.~~ Done for text; see measurements above.
+6. Local runtime behind the same `Runtime` interface — future.
+7. Multimodal translation and true incremental tool deltas — future.
+8. Better recovery from expired Colab sessions — future.
 
 ## License
 
-Not selected yet.
+TBD. No license is granted until one is selected.

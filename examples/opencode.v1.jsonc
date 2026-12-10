@@ -1,0 +1,42 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "freehost/qwen2.5-1.5b-instruct",
+  "provider": {
+    "freehost": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "FreeHost",
+      "options": {
+        "baseURL": "http://127.0.0.1:8787/v1",
+        "apiKey": "freehost-local"
+      },
+      "models": {
+        "qwen2.5-1.5b-instruct": {
+          "name": "Qwen2.5 1.5B Instruct (Colab)",
+          "limit": {
+            "context": 8192,
+            "output": 2048
+          },
+          "tool_call": true,
+          "attachment": false,
+          "modalities": {
+            "input": ["text"],
+            "output": ["text"]
+          }
+        },
+        "qwen2.5-3b-instruct": {
+          "name": "Qwen2.5 3B Instruct (Colab)",
+          "limit": {
+            "context": 8192,
+            "output": 2048
+          },
+          "tool_call": true,
+          "attachment": false,
+          "modalities": {
+            "input": ["text"],
+            "output": ["text"]
+          }
+        }
+      }
+    }
+  }
+}
