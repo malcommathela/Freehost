@@ -1,12 +1,23 @@
 import argparse
+from dataclasses import replace
+import json
 import logging
+import os
+from pathlib import Path
+import secrets
+import shutil
+import sys
 
+import httpx
 import uvicorn
 
 from .colab import ColabCLI
-from .config import Settings
+from .config import MODEL_PROFILES, Settings, freehost_config_dir, model_profile
+from .errors import FreeHostError
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CONSUMER_MODELS = ("qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
+API_KEY_TEMPLATE = "{env:FREEHOST_API_KEY}"
 
 _STATUS_SCRIPT = r"""
 import subprocess
@@ -33,28 +44,322 @@ print("FREEHOST_HW_END")
 def ensure_loopback(host: str) -> None:
     if host not in LOOPBACK_HOSTS:
         raise SystemExit(
-            f"FreeHost refuses to bind {host}: the local API has no authentication "
-            "and must stay on loopback. Use 127.0.0.1 or put an authenticated proxy "
-            "in front of it."
+            f"FreeHost refuses to bind {host}: the local API must stay on loopback. "
+            "Use 127.0.0.1 or put an authenticated proxy in front of it."
         )
+
+
+def api_key_path() -> Path:
+    return freehost_config_dir() / "api-key"
+
+
+def read_api_key_file() -> str:
+    path = api_key_path()
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def ensure_api_key() -> str:
+    existing = read_api_key_file()
+    if len(existing) >= 16:
+        return existing
+    path = api_key_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    value = secrets.token_urlsafe(32)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(descriptor, value.encode())
+    finally:
+        os.close(descriptor)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return value
+
+
+def load_json_object(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            f"refusing to modify {path}: it could not be parsed as JSON ({exc}). "
+            "Fix or move the file, then re-run; FreeHost will not overwrite it."
+        ) from exc
+    if not isinstance(data, dict):
+        raise SystemExit(f"refusing to modify {path}: top-level JSON value is not an object.")
+    return data
+
+
+def merge_json(path: Path, mutate) -> bool:
+    data = load_json_object(path)
+    before = json.dumps(data, sort_keys=True)
+    mutate(data)
+    if json.dumps(data, sort_keys=True) == before:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = path.parent / (path.name + ".freehost.bak")
+        backup.write_bytes(path.read_bytes())
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return True
+
+
+def consumer_model_entries(version: int) -> dict:
+    entries = {}
+    for model_id in CONSUMER_MODELS:
+        profile = model_profile(model_id)
+        assert profile is not None
+        limits = {"context": profile.context_tokens, "output": profile.output_tokens}
+        if version == 2:
+            entries[model_id] = {
+                "name": profile.hf_id,
+                "limit": limits,
+                "capabilities": {
+                    "tools": True,
+                    "input": ["text"],
+                    "output": ["text"],
+                    "temperature": True,
+                },
+            }
+        else:
+            entries[model_id] = {
+                "name": profile.hf_id,
+                "limit": limits,
+                "tool_call": True,
+                "attachment": False,
+                "modalities": {"input": ["text"], "output": ["text"]},
+            }
+    return entries
+
+
+def configure_opencode(settings: Settings, config_dir: Path, model_id: str | None) -> Path:
+    path = config_dir / "opencode.jsonc"
+    data = load_json_object(path)
+    version = 2 if "providers" in data else 1
+    base_url = f"http://{settings.host}:{settings.port}/v1"
+
+    def mutate(current: dict) -> None:
+        if version == 2:
+            provider = {
+                "name": "FreeHost",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": base_url, "apiKey": API_KEY_TEMPLATE},
+                "compatibility": {"maxTokensField": "max_tokens"},
+                "models": consumer_model_entries(2),
+            }
+            current.setdefault("providers", {})["freehost"] = provider
+        else:
+            provider = {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "FreeHost",
+                "options": {"baseURL": base_url, "apiKey": API_KEY_TEMPLATE},
+                "models": consumer_model_entries(1),
+            }
+            current.setdefault("provider", {})["freehost"] = provider
+        if model_id:
+            current["model"] = f"freehost/{model_id}"
+
+    merge_json(path, mutate)
+    return path
+
+
+def configure_claude(settings: Settings, config_dir: Path, model_id: str, api_key: str) -> Path:
+    path = config_dir / "settings.json"
+
+    def mutate(current: dict) -> None:
+        env = current.setdefault("env", {})
+        env["ANTHROPIC_BASE_URL"] = f"http://{settings.host}:{settings.port}"
+        env["ANTHROPIC_AUTH_TOKEN"] = api_key
+        env["ANTHROPIC_MODEL"] = model_id
+        env["ANTHROPIC_SMALL_FAST_MODEL"] = model_id
+        env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+
+    merge_json(path, mutate)
+    return path
+
+
+def collect_checks(settings: Settings) -> list[tuple[str, str]]:
+    checks: list[tuple[str, str]] = []
+    if sys.version_info >= (3, 10):
+        checks.append(("OK", f"Python {sys.version_info.major}.{sys.version_info.minor}"))
+    else:
+        checks.append(("FAIL", f"Python {sys.version_info.major}.{sys.version_info.minor} is too old; need 3.10+"))
+    cli = ColabCLI(settings.colab_bin)
+    try:
+        version = cli.require_installed()
+        checks.append(("OK", f"Colab CLI {version}"))
+    except FreeHostError as exc:
+        checks.append(("FAIL", f"Colab CLI not available: {exc}; install with `uv tool install google-colab-cli`"))
+        return checks
+    try:
+        cli.auth_state()
+        checks.append(("OK", "Colab authentication present"))
+    except FreeHostError as exc:
+        checks.append(("FAIL", f"Colab authentication needed: {exc}; run `colab sessions` and approve in a browser"))
+    if shutil.which("ssh"):
+        checks.append(("OK", "ssh client found"))
+    else:
+        checks.append(("FAIL", "ssh client not found on PATH; install OpenSSH client"))
+    key = settings.resolved_ssh_key()
+    if key.exists():
+        checks.append(("OK", f"SSH key found at {key}"))
+    else:
+        checks.append(("FAIL", f"SSH key missing at {key}; generate one with `ssh-keygen -t ed25519`"))
+    try:
+        freehost_config_dir().mkdir(parents=True, exist_ok=True)
+        checks.append(("OK", f"FreeHost config dir {freehost_config_dir()}"))
+    except OSError as exc:
+        checks.append(("FAIL", f"FreeHost config dir not writable: {exc}"))
+    if settings.host in LOOPBACK_HOSTS:
+        checks.append(("OK", f"local API bind {settings.host} is loopback"))
+    else:
+        checks.append(("FAIL", f"local API bind {settings.host} is not loopback; FreeHost refuses non-loopback binds"))
+    try:
+        with httpx.Client(timeout=2.0, trust_env=False) as client:
+            response = client.get(f"http://{settings.host}:{settings.port}/health")
+        state = response.json().get("status", "?")
+        checks.append(("OK", f"local API responding at {settings.host}:{settings.port} (status={state})"))
+    except Exception:
+        checks.append(("WARN", f"local API not responding at {settings.host}:{settings.port}; start it with `freehost start`"))
+    return checks
+
+
+def print_checks(checks: list[tuple[str, str]]) -> None:
+    for level, message in checks:
+        print(f"[{level}] {message}")
+
+
+def run_doctor(settings: Settings) -> int:
+    checks = collect_checks(settings)
+    print_checks(checks)
+    return 1 if any(level == "FAIL" for level, _ in checks) else 0
+
+
+def choose_model(requested: str | None) -> str:
+    if requested:
+        return requested
+    if sys.stdin.isatty():
+        print("Verified models:")
+        for index, model_id in enumerate(CONSUMER_MODELS, start=1):
+            profile = model_profile(model_id)
+            print(f"  {index}. {model_id} ({profile.hf_id})")
+        for _ in range(3):
+            answer = input(f"Choose a model [1-{len(CONSUMER_MODELS)}] (default 1): ").strip()
+            if not answer:
+                return CONSUMER_MODELS[0]
+            if answer.isdigit() and 1 <= int(answer) <= len(CONSUMER_MODELS):
+                return CONSUMER_MODELS[int(answer) - 1]
+            if answer in CONSUMER_MODELS:
+                return answer
+            print("Please enter a number from the list.")
+    return CONSUMER_MODELS[0]
+
+
+def run_setup(args, settings: Settings) -> int:
+    print("FreeHost setup")
+    checks = collect_checks(settings)
+    print_checks(checks)
+    if any(level == "FAIL" for level, _ in checks):
+        print("Fix the FAIL items above, then re-run `freehost setup`. Nothing was changed.")
+        return 1
+    model_id = choose_model(args.model)
+    profile = model_profile(model_id)
+    assert profile is not None
+    chosen = replace(
+        settings,
+        model_id=model_id,
+        model=profile.hf_id,
+        context_tokens=profile.context_tokens,
+        output_tokens=profile.output_tokens,
+    )
+    api_key = ensure_api_key()
+    print(f"Selected model: {model_id} ({profile.hf_id})")
+    print(f"Local API key ready at {api_key_path()} (value not shown)")
+    if not args.no_opencode:
+        config_dir = Path(args.opencode_config_dir).expanduser() if args.opencode_config_dir else Path.home() / ".config" / "opencode"
+        path = configure_opencode(chosen, config_dir, model_id)
+        print(f"OpenCode: configured {path}")
+    if not args.no_claude:
+        config_dir = Path(args.claude_config_dir).expanduser() if args.claude_config_dir else Path.home() / ".claude"
+        path = configure_claude(chosen, config_dir, model_id, api_key)
+        print(f"Claude Code: configured {path}")
+    print("Next steps:")
+    print(f"  export FREEHOST_MODEL_ID={model_id}")
+    print("  freehost start")
+    print("  then launch your harness and select the FreeHost model")
+    return 0
+
+
+def print_models() -> None:
+    print(f"{'MODEL ID':<34} {'HUGGING FACE':<42} CONTEXT  OUTPUT  CONSUMER")
+    for model_id, profile in MODEL_PROFILES.items():
+        consumer = "yes" if model_id in CONSUMER_MODELS else "no"
+        print(f"{model_id:<34} {profile.hf_id:<42} {profile.context_tokens:<9}{profile.output_tokens:<8}{consumer}")
 
 
 def run() -> None:
     parser = argparse.ArgumentParser(prog="freehost", description="Local-first remote GPU backend")
     parser.set_defaults(host=None, port=None)
     subcommands = parser.add_subparsers(dest="command")
-    serve = subcommands.add_parser("serve", help="start the local OpenAI-compatible API")
+    serve = subcommands.add_parser("serve", aliases=["start"], help="start the local OpenAI-compatible API")
     serve.add_argument("--host", default=None)
     serve.add_argument("--port", type=int, default=None)
-    subcommands.add_parser("down", help="stop the managed Colab session")
+    subcommands.add_parser("down", aliases=["stop"], help="stop the managed Colab session")
     subcommands.add_parser("status", help="show Colab session status")
+    subcommands.add_parser("models", help="list supported models")
+    subcommands.add_parser("doctor", help="check prerequisites and runtime reachability")
+    setup_parser = subcommands.add_parser("setup", help="check prerequisites, choose a model, and configure harnesses")
+    setup_parser.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
+    setup_parser.add_argument("--no-opencode", action="store_true")
+    setup_parser.add_argument("--no-claude", action="store_true")
+    setup_parser.add_argument("--opencode-config-dir", default=None)
+    setup_parser.add_argument("--claude-config-dir", default=None)
+    configure_parser = subcommands.add_parser("configure", help="write harness configuration")
+    configure_sub = configure_parser.add_subparsers(dest="configure_target", required=True)
+    oc = configure_sub.add_parser("opencode", help="configure OpenCode")
+    oc.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
+    oc.add_argument("--config-dir", default=None)
+    cl = configure_sub.add_parser("claude", help="configure Claude Code")
+    cl.add_argument("--model", choices=list(CONSUMER_MODELS), default=CONSUMER_MODELS[0])
+    cl.add_argument("--config-dir", default=None)
     args = parser.parse_args()
+    args.command = {"start": "serve", "stop": "down"}.get(args.command, args.command)
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    settings = Settings.from_env()
+
+    if args.command == "models":
+        print_models()
+        return
+
+    try:
+        settings = Settings.from_env()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    if args.command == "doctor":
+        raise SystemExit(run_doctor(settings))
+
+    if args.command == "setup":
+        raise SystemExit(run_setup(args, settings))
+
+    if args.command == "configure":
+        api_key = ensure_api_key()
+        if args.configure_target == "opencode":
+            config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".config" / "opencode"
+            path = configure_opencode(settings, config_dir, args.model)
+        else:
+            config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".claude"
+            path = configure_claude(settings, config_dir, args.model, api_key)
+        print(f"Configured {path} (API key stored at {api_key_path()}, not shown)")
+        return
 
     if args.command == "down":
         stopped = ColabCLI(settings.colab_bin).stop(settings.colab_session)
@@ -80,14 +385,21 @@ def run() -> None:
             f"Runtime '{settings.runtime}' is not implemented. Use mock or colab."
         )
     if args.host is not None or args.port is not None:
-        settings = Settings(
-            **{
-                **settings.__dict__,
-                "host": args.host or settings.host,
-                "port": args.port or settings.port,
-            }
+        settings = replace(
+            settings,
+            host=args.host or settings.host,
+            port=args.port or settings.port,
         )
     ensure_loopback(settings.host)
+    if not settings.api_key:
+        file_key = read_api_key_file()
+        if file_key:
+            os.environ["FREEHOST_API_KEY"] = file_key
+            settings = replace(settings, api_key=file_key)
+        else:
+            logging.getLogger("freehost").warning(
+                "No FreeHost API key configured; API is open on loopback only. Run `freehost setup` to generate one."
+            )
     uvicorn.run(
         "freehost.api:app",
         host=settings.host,

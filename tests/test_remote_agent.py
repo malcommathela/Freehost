@@ -88,6 +88,48 @@ def test_stream_filter_stops_at_stop_sequence_and_holds_partials():
     assert parser.flush() == []
 
 
+def test_stream_filter_parses_fenced_json_tool_call_across_chunks():
+    parser = remote_agent.StreamFilter([], ["bash"])
+    out = []
+    for piece in ["Run it ```json\n{\"name\": \"bash\", \"argum", "ents\": {\"command\": \"echo hi\"}}\n```", " done"]:
+        out.extend(parser.feed(piece))
+    out.extend(parser.flush())
+    assert "".join(out) == "Run it  done"
+    assert len(parser.calls) == 1
+    assert parser.calls[0]["function"]["name"] == "bash"
+    assert json.loads(parser.calls[0]["function"]["arguments"]) == {"command": "echo hi"}
+
+
+def test_stream_filter_parses_claude_style_function_key():
+    parser = remote_agent.StreamFilter([], ["Bash"])
+    parser.feed('```json\n{"function": "Bash", "arguments": {"command": "echo x"}}\n```')
+    parser.flush()
+    assert [c["function"]["name"] for c in parser.calls] == ["Bash"]
+
+
+def test_stream_filter_leaves_unknown_fenced_json_as_text():
+    parser = remote_agent.StreamFilter([], ["bash"])
+    out = parser.feed('```json\n{"name": "other", "arguments": {}}\n```')
+    out.extend(parser.flush())
+    assert "".join(out) == '```json\n{"name": "other", "arguments": {}}\n```'
+    assert parser.calls == []
+
+
+def test_stream_filter_without_tools_passes_fences_through():
+    parser = remote_agent.StreamFilter([])
+    out = parser.feed('```json\n{"name": "bash", "arguments": {}}\n```')
+    out.extend(parser.flush())
+    assert parser.calls == []
+    assert "bash" in "".join(out)
+
+
+def test_stream_filter_flush_parses_unclosed_fence():
+    parser = remote_agent.StreamFilter([], ["bash"])
+    parser.feed('```json\n{"name": "bash", "arguments": {"command": "echo y"}}')
+    assert parser.flush() == []
+    assert len(parser.calls) == 1
+
+
 def test_stream_filter_stop_inside_tool_block():
     parser = remote_agent.StreamFilter(["STOP"])
     parser.feed("<tool_call>{\"name\": \"x\"} STOP")

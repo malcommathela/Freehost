@@ -142,13 +142,41 @@ tool-turn checks. Deployed budget for every profile: 32768 total tokens,
 | Model | VRAM used | Streaming / cancellation | Tool turn (direct API) | Verdict |
 |---|---|---|---|---|
 | `Qwen/Qwen3-4B-Instruct-2507` (Apache-2.0) | 7833 MiB | 85 chunks, clean cancel | No call on a plain prompt (answered in text, even with `tool_choice=required`); with an explicit "call the tool now" instruction it emitted a correct `bash` call and stopped | **Supported** (`qwen3-4b-instruct-2507`); tool use needs explicit instruction |
-| `Qwen/Qwen2.5-Coder-3B-Instruct` (Apache-2.0) | 6245 MiB | 84 chunks, clean cancel | Default output was a fenced JSON block (`{"name": "bash", ...}`) without `<tool_call>` markers, which the parser does not convert; with explicit format instruction it emitted a parseable call with correct arguments and stopped | **Supported** (`qwen2.5-coder-3b-instruct`) with format-instability caveat |
+| `Qwen/Qwen2.5-Coder-3B-Instruct` (Apache-2.0) | 6245 MiB | 84 chunks, clean cancel | Default output was a fenced JSON block (`{"name": "bash", ...}`) without `<tool_call>` markers. The stream parser now also recognizes fenced JSON tool calls constrained to advertised tool names, after which harness tool turns executed in both OpenCode and Claude Code (with explicit instruction); plain prompts may still fence a predicted answer instead of calling tools | **Supported** (`qwen2.5-coder-3b-instruct`) with format-instability caveat |
 | `microsoft/Phi-4-mini-instruct` (MIT) | 7425 MiB | 89 chunks, clean cancel | Emitted improvised pseudo-format text (`` ```bash tool_call name=bash args=... ``) even when instructed; never a parseable `<tool_call>` | **Rejected**: chat-template/tool format incompatible with the `<tool_call>` parser; text generation works but harness tool loops do not |
 
 Cold start on a fresh session (download + load) was roughly 2-4 minutes for
 the 4B-class candidates; downloads persist in the session's HF cache, so
 restarts in the same session load in well under a minute. The existing Qwen2.5
 1.5B/3B profiles are unchanged.
+
+## Consumer installation verification (#11, 2026-12-10)
+
+Flow tested as a new user would run it: fresh virtual environment, `freehost
+doctor`, `freehost setup --model qwen3-4b-instruct-2507` (writes OpenCode and
+Claude configuration with backups, preserves unrelated settings, key file
+mode 0600 and never printed), `freehost start` (loads the key automatically;
+unauthenticated and wrong-key requests return 401), then both harnesses
+against real Colab T4 sessions.
+
+| Check | Qwen3-4B | Qwen2.5-Coder-3B |
+|---|---|---|
+| OpenCode model selector | `opencode models freehost` lists both consumer models | Same |
+| OpenCode plain turn | — | `hello` in 15 s, exit 0 |
+| OpenCode tool turn | Bash executed, output returned, final answer only, exit 0 in 41 s (no looping at 32768) | Bash executed after the parser learned fenced-JSON calls (32 s, exit 0); before that fix it emitted fenced JSON that was not executed |
+| Claude Code turn | Tool task completed (2 `/v1/messages` requests, `Authorization: Bearer`, exit 0) after an explicit must-call-tool instruction; a plain prompt was answered in text without a tool call | Plain turn 11 s; tool task completed with explicit instruction (2 requests, exit 0); plain prompts may fence a predicted answer instead of calling the tool |
+| Cancellation | Client close after 5 chunks (1.3 s); runtime recovered | Same path |
+| Runtime loss / recovery | Tunnel kill → `/health` degraded immediately; keyed request recovered tunnel → 200, `ready` | Same server behaviour |
+
+Claude Code still prints the `unrecognized_model` warning and assumes a 1M
+context for these IDs; FreeHost enforces 32768 regardless and does not
+advertise more. Claude Code's `/model` command reports the configured model
+as current (`Current model: qwen2.5-coder-3b-instruct`) and accepts a full
+model ID, though only built-in aliases are listed by name.
+
+Known wart: hard-killing the local server can leave a stale server-side SSH
+session (HTTP 429 on the next start); recreating the session (`freehost down`
+then start) clears it. Graceful shutdown does not leave this state.
 
 ## Responsibility split
 

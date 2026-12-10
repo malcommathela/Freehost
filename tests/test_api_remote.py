@@ -479,6 +479,53 @@ def test_health_performs_real_readiness_probe():
     assert "remote unreachable" in body["recovery_error"]
 
 
+def keyed_client():
+    settings = Settings(
+        runtime="colab",
+        model="remote/model",
+        model_id="freehost-test",
+        api_key="topsecretkey123",
+    )
+    return TestClient(create_app(settings, runtime=FakeRuntime()))
+
+
+def test_api_key_required_when_configured():
+    client = keyed_client()
+    payload = {"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}]}
+    assert client.post("/v1/chat/completions", json=payload).status_code == 401
+    wrong = client.post(
+        "/v1/chat/completions",
+        json=payload,
+        headers={"Authorization": "Bearer wrong"},
+    )
+    assert wrong.status_code == 401
+    assert "topsecretkey123" not in wrong.text
+    ok = client.post(
+        "/v1/chat/completions",
+        json=payload,
+        headers={"Authorization": "Bearer topsecretkey123"},
+    )
+    assert ok.status_code == 200
+    assert client.get("/v1/models").status_code == 401
+    assert client.get("/health").status_code == 200
+
+
+def test_api_key_accepts_x_api_key_for_anthropic():
+    client = keyed_client()
+    payload = {
+        "model": "claude-test",
+        "max_tokens": 16,
+        "messages": [{"role": "user", "content": "hi"}],
+    }
+    assert client.post("/v1/messages", json=payload).status_code == 401
+    ok = client.post(
+        "/v1/messages",
+        json=payload,
+        headers={"x-api-key": "topsecretkey123"},
+    )
+    assert ok.status_code == 200
+
+
 def test_models_advertise_text_only_and_limits():
     client = client_for(FakeRuntime())
     data = client.get("/v1/models").json()["data"][0]
