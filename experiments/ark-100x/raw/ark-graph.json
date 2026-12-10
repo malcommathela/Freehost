@@ -1,0 +1,53 @@
+{
+  "phases": {
+    "eager_256": {
+      "ok": true,
+      "elapsed_s": 36.46,
+      "result": {
+        "mode": "eager",
+        "prompt_tokens": 256,
+        "prefill_via_decode_s": 31.094,
+        "decode_tok_s": 12.16,
+        "step_median_s": 0.0826,
+        "text": "a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python"
+      }
+    },
+    "eager_1024": {
+      "ok": true,
+      "elapsed_s": 97.717,
+      "result": {
+        "mode": "eager",
+        "prompt_tokens": 1024,
+        "prefill_via_decode_s": 91.45,
+        "decode_tok_s": 10.39,
+        "step_median_s": 0.0831,
+        "text": "that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a lis"
+      }
+    },
+    "cuda_graph_decode": {
+      "ok": true,
+      "elapsed_s": 2.762,
+      "result": {
+        "mode": "cuda_graph",
+        "decode_tok_s": 41.66,
+        "text": "is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is is a very good thing.\nI'",
+        "note": "warmup steps consumed before capture; generated continuation only"
+      }
+    },
+    "perplexity_quicksort_snippet": {
+      "ok": true,
+      "elapsed_s": 9.34,
+      "result": {
+        "tokens_scored": 101,
+        "perplexity": 1.983
+      }
+    },
+    "coding_completion": {
+      "ok": true,
+      "elapsed_s": 7.942,
+      "result": {
+        "text": "\n```python\ndef fibonacci(n):\n    if n == 0:\n        return 0\n    return 1, fibonacci(n-1)\n```\n\n## Solution\n\n```python\ndef fibonacci(n):\n    if n == 0:\n        return 0\n    return 1, fibonacci"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "phases": {
+    "A_direct_generate": {
+      "ok": false,
+      "elapsed_s": 5.458,
+      "error_type": "RuntimeError",
+      "error": "packed causal attention fixed configs are only defined for GB300/B300 and H100; got TESLA T4. Add an explicit config for this GPU before running.",
+      "traceback_tail": "=packed_log_cum\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 90, in _apply_packed_causal_attention\n    return _launch_packed_attention_forward(\n        Q, K, V, key_idx, q_pos_start_t, float(scaling),\n        n_valid=n_valid, logf_cumsum=logf_cumsum,\n        causal_counts=causal_counts, packed_log_cum=packed_log_cum,\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 1946, in _launch_packed_attention_forward\n    meta = _packed_attention_fwd_launch_meta(\n        query_length=T_q, batch_heads=BH, device=device,\n        block_d=BLOCK_D, block_dv=BLOCK_DV, dtype=Q.dtype,\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 375, in _packed_attention_fwd_launch_meta\n    profile = _packed_attention_device_profile(device)\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 324, in _packed_attention_device_profile\n    raise RuntimeError(\n    ...<2 lines>...\n    )\nRuntimeError: packed causal attention fixed configs are only defined for GB300/B300 and H100; got TESLA T4. Add an explicit config for this GPU before running.\n"
+    },
+    "B_generate_validation_bypassed": {
+      "ok": false,
+      "elapsed_s": 0.007,
+      "error_type": "RuntimeError",
+      "error": "packed causal attention fixed configs are only defined for GB300/B300 and H100; got TESLA T4. Add an explicit config for this GPU before running.",
+      "traceback_tail": "=packed_log_cum\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 90, in _apply_packed_causal_attention\n    return _launch_packed_attention_forward(\n        Q, K, V, key_idx, q_pos_start_t, float(scaling),\n        n_valid=n_valid, logf_cumsum=logf_cumsum,\n        causal_counts=causal_counts, packed_log_cum=packed_log_cum,\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 1946, in _launch_packed_attention_forward\n    meta = _packed_attention_fwd_launch_meta(\n        query_length=T_q, batch_heads=BH, device=device,\n        block_d=BLOCK_D, block_dv=BLOCK_DV, dtype=Q.dtype,\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 375, in _packed_attention_fwd_launch_meta\n    profile = _packed_attention_device_profile(device)\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 324, in _packed_attention_device_profile\n    raise RuntimeError(\n    ...<2 lines>...\n    )\nRuntimeError: packed causal attention fixed configs are only defined for GB300/B300 and H100; got TESLA T4. Add an explicit config for this GPU before running.\n"
+    },
+    "C_decode_seeded_token_loop": {
+      "ok": false,
+      "elapsed_s": 0.007,
+      "error_type": "AssertionError",
+      "error": "log-state decode requires initialized recurrent state",
+      "traceback_tail": ", in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/content/ark-src/fla/models/ark/modeling_ark.py\", line 155, in forward\n    hidden_states, attentions, past_key_values, aux_losses = self.attn(\n                                                             ~~~~~~~~~^\n        hidden_states=hidden_states,\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<7 lines>...\n        **kwargs\n        ^^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/content/ark-src/fla/layers/ark.py\", line 319, in forward\n    is_decode = _validate_forward_contract(\n        hidden_states=hidden_states,\n    ...<5 lines>...\n        kwargs=kwargs,\n    )\n  File \"/content/ark-src/fla/layers/ark.py\", line 81, in _validate_forward_contract\n    assert layer_state.has_recurrent_state, (\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: log-state decode requires initialized recurrent state\n"
+    }
+  },
+  "tokenizer_files": [
+    ".cache",
+    ".gitattributes",
+    "README.md",
+    "config.json",
+    "generation_config.json",
+    "model-00001-of-00005.safetensors",
+    "model-00002-of-00005.safetensors",
+    "model-00003-of-00005.safetensors",
+    "model-00004-of-00005.safetensors",
+    "model-00005-of-00005.safetensors",
+    "model.safetensors.index.json",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json"
+  ],
+  "load_s": 36.125,
+  "vram_after_load_bytes": 4580160000
+}

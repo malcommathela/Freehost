@@ -1,0 +1,42 @@
+{
+  "goal": "GLM-5.3-class inference on free Colab, 100x faster",
+  "decision": "NO-GO for GLM-5.3/Flash on free Colab; Ark 2B works on T4 via decode-loop + CUDA graphs at 42.6 tok/s but is not GLM-class",
+  "pins": {
+    "ark_commit": "7b07cdf12e7d63f57d88a6fdb3507283ae26d92c",
+    "ark_checkpoint": "goombalab/ark-2b-1elu-8k @ a893ffe351ad38d5b4475f15561f2dea9d86d5f2",
+    "ark_checkpoint_bytes": 9100000000,
+    "glm53_flash_repo": "zai-org/GLM-5.3-Flash @ 46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+    "glm53_flash_params_total": 321000000000,
+    "glm53_flash_params_active": 18000000000,
+    "glm53_flash_int4_container_bytes": 194700000000,
+    "glm53_flash_bytes_per_token_int4": 4800000000,
+    "glm52_int4_container_bytes": 429300000000
+  },
+  "ark_t4_blockers": [
+    "packed causal attention device profiles only GB300/B300/H100 (packed_causal.py:324)",
+    "log-state prefill requires SM90, no fallback (chunk_fwd.py:358)",
+    "bf16 prefill kernels emit .bf16x2 PTX requiring sm_80+ (ptxas fatal on SM75)",
+    "packed attention H100 tiles exceed T4 shared memory: 229376B and 77824B required vs 65536B limit",
+    "log-state readout kernel requires 131072B shared vs 65536B limit (chunk_o.py:764)"
+  ],
+  "ark_t4_working_path": {
+    "method": "decode-seeded token loop (zero recurrent state, _initialized=True) + CUDA graph capture of one decode step",
+    "eager_decode_tok_s": 10.4,
+    "cuda_graph_decode_tok_s": 42.62,
+    "graph_vs_eager_tokens_identical_48": true,
+    "step_median_ms_256ctx": 82.6,
+    "step_median_ms_1024ctx": 83.1,
+    "prefill_via_decode_256tok_s": 23.5,
+    "prefill_via_decode_1024tok_s": 91.5,
+    "vram_bf16_bytes": 5345486848,
+    "vram_fp32_bytes": 10395335168,
+    "perplexity_quicksort_snippet": 1.983,
+    "coding_completion_correct": false,
+    "max_position_embeddings_checkpoint": 8192
+  },
+  "colab_t4": {"gpu": "Tesla T4", "compute_capability": "7.5", "vram_mib": 15360, "ram_bytes": 13605818368, "disk_total_bytes": 120942624768, "cores": 2},
+  "colab_local_disk": {"write_direct_mib_s": 636, "read_direct_mb_s": 3200, "read_buffered_mb_s": 1900},
+  "glm53_flash_origin_floors": {"decode_s_per_token_cold_ordinary_disk": 44, "decode_s_per_token_warm": 20, "floor_s_per_token_at_200mb_s": 24},
+  "approaches_evaluated": 12,
+  "sessions_released": true
+}

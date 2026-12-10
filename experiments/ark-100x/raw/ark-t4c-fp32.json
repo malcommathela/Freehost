@@ -1,0 +1,56 @@
+{
+  "mode": "fp32",
+  "phases": {
+    "generate_patched": {
+      "ok": false,
+      "elapsed_s": 528.085,
+      "error_type": "OutOfResources",
+      "error": "out of resource: shared memory, Required: 229376, Hardware limit: 65536. Reducing block sizes or `num_stages` may help.",
+      "traceback_tail": "    n_valid=n_valid, logf_cumsum=logf_cumsum,\n        causal_counts=causal_counts, packed_log_cum=packed_log_cum,\n    )\n  File \"/content/ark-src/fla/ops/ark/packed_forgetting_attention/packed_causal.py\", line 2161, in _launch_packed_attention_forward\n    _packed_attention_fwd_kernel[grid](\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^\n        saved_max, inv_sum, saved_mean,\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    ...<33 lines>...\n        **meta,\n        ^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/triton/runtime/jit.py\", line 374, in <lambda>\n    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)\n                                   ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/triton/runtime/jit.py\", line 778, in run\n    launch_metadata = kernel.launch_metadata(grid, stream, *bound_args.values())\n  File \"/usr/local/lib/python3.13/dist-packages/triton/compiler/compiler.py\", line 496, in launch_metadata\n    self._init_handles()\n    ~~~~~~~~~~~~~~~~~~^^\n  File \"/usr/local/lib/python3.13/dist-packages/triton/compiler/compiler.py\", line 468, in _init_handles\n    raise_(OutOfResources(self.metadata.shared, max_shared, \"shared memory\"))\n    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/triton/compiler/compiler.py\", line 460, in raise_\n    raise err\ntriton.runtime.errors.OutOfResources: out of resource: shared memory, Required: 229376, Hardware limit: 65536. Reducing block sizes or `num_stages` may help.\n"
+    },
+    "decode_loop_short": {
+      "ok": true,
+      "elapsed_s": 35.536,
+      "result": {
+        "prompt_tokens": 6,
+        "prefill_via_decode_s": 32.465,
+        "decode_tok_s": 10.9,
+        "step_median_s": 0.0865,
+        "text": "a city of contrasts. It is a city of art, culture, and history. It is a city of fashion, food, and wine. It is a",
+        "vram_bytes": 10395335168,
+        "state_dims": {
+          "hs": 4,
+          "d": 128,
+          "v": 128
+        }
+      }
+    },
+    "decode_loop_256": {
+      "ok": true,
+      "elapsed_s": 26.327,
+      "result": {
+        "prompt_tokens": 256,
+        "prefill_via_decode_s": 23.521,
+        "decode_tok_s": 11.87,
+        "step_median_s": 0.0849,
+        "text": "a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in",
+        "vram_bytes": 10395335168,
+        "state_dims": {
+          "hs": 4,
+          "d": 128,
+          "v": 128
+        }
+      }
+    }
+  },
+  "load_s": 35.87,
+  "config": {
+    "hidden_size": "2560",
+    "num_hidden_layers": "28",
+    "num_heads": "20",
+    "num_kv_heads": "4",
+    "num_state_heads": "4",
+    "head_qk_dim": "None",
+    "head_v_dim": "None"
+  }
+}

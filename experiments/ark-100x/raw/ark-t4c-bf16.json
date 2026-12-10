@@ -1,0 +1,56 @@
+{
+  "mode": "bf16",
+  "phases": {
+    "generate_patched": {
+      "ok": false,
+      "elapsed_s": 5.243,
+      "error_type": "PTXASError",
+      "error": "PTXAS error: Internal Triton PTX codegen error\n`ptxas` stderr:\nptxas /tmp/tmplyg9onww.ptx, line 375; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 375; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 385; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 385; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 395; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 395; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 405; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 405; error ",
+      "traceback_tail": "ture '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2679; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2684; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2684; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2689; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2689; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2694; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2694; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2704; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2704; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2721; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2721; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2731; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas /tmp/tmplyg9onww.ptx, line 2731; error   : Feature '.bf16x2' requires .target sm_80 or higher\nptxas fatal   : Ptx assembly aborted due to errors\n\nRepro command: /usr/local/lib/python3.13/dist-packages/triton/backends/nvidia/bin/ptxas -lineinfo --fmad=false -v --regAllocOptLevel=2 --gpu-name=sm_75 /tmp/tmplyg9onww.ptx -o /tmp/tmplyg9onww.ptx.o\n\n"
+    },
+    "decode_loop_short": {
+      "ok": true,
+      "elapsed_s": 39.067,
+      "result": {
+        "prompt_tokens": 6,
+        "prefill_via_decode_s": 35.576,
+        "decode_tok_s": 9.49,
+        "step_median_s": 0.1112,
+        "text": "a city of art, culture and history. It is the largest city in France and the capital of the Ile-de-France region. It is also",
+        "vram_bytes": 5345486848,
+        "state_dims": {
+          "hs": 4,
+          "d": 128,
+          "v": 128
+        }
+      }
+    },
+    "decode_loop_256": {
+      "ok": true,
+      "elapsed_s": 26.705,
+      "result": {
+        "prompt_tokens": 256,
+        "prefill_via_decode_s": 23.634,
+        "decode_tok_s": 10.81,
+        "step_median_s": 0.0862,
+        "text": "a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in Python. Write a function that sorts a list in",
+        "vram_bytes": 5345486848,
+        "state_dims": {
+          "hs": 4,
+          "d": 128,
+          "v": 128
+        }
+      }
+    }
+  },
+  "load_s": 38.416,
+  "config": {
+    "hidden_size": "2560",
+    "num_hidden_layers": "28",
+    "num_heads": "20",
+    "num_kv_heads": "4",
+    "num_state_heads": "4",
+    "head_qk_dim": "None",
+    "head_v_dim": "None"
+  }
+}
