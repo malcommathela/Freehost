@@ -284,6 +284,26 @@ not a protocol failure. Use 3B or larger for real tool loops.
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
 
+### Supported models
+
+Select a model by setting only `FREEHOST_MODEL_ID` (one model per process;
+restart to switch). Unknown IDs without an explicit `FREEHOST_MODEL` are
+rejected at startup. All profiles deploy at fp16 on the Colab GPU with a
+32768-token total budget and 2048 max output tokens, advertised per model
+through `/v1/models`.
+
+| `FREEHOST_MODEL_ID` | Hugging Face repo | License | VRAM used on T4 (measured) | Notes |
+|---|---|---|---|---|
+| `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct` | Apache-2.0 | ~3.2 GB | Default. Weak tool selection. |
+| `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | ~6.3 GB | Recommended for harness tool loops. |
+| `qwen3-4b-instruct-2507` | `Qwen/Qwen3-4B-Instruct-2507` | Apache-2.0 | ~7.8 GB | Tool-capable; needs explicit tool instruction (see compatibility doc). |
+| `qwen2.5-coder-3b-instruct` | `Qwen/Qwen2.5-Coder-3B-Instruct` | Apache-2.0 | ~6.2 GB | Code-specialised; tool-call format is unstable (see compatibility doc). |
+
+`microsoft/Phi-4-mini-instruct` was evaluated on the T4 (loads and streams,
+~7.4 GB VRAM) but is **not** supported: its tool-call output format is
+incompatible with the `<tool_call>` parser the Qwen templates use. Details in
+[docs/harness-compatibility.md](docs/harness-compatibility.md).
+
 ## Verified against a real runtime
 
 Run on 2026-12-09/10 with `google-colab-cli` 0.8.1, a T4 session, and

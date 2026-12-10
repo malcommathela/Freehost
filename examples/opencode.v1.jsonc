@@ -35,6 +35,32 @@
             "input": ["text"],
             "output": ["text"]
           }
+        },
+        "qwen3-4b-instruct-2507": {
+          "name": "Qwen3 4B Instruct 2507 (Colab)",
+          "limit": {
+            "context": 32768,
+            "output": 2048
+          },
+          "tool_call": true,
+          "attachment": false,
+          "modalities": {
+            "input": ["text"],
+            "output": ["text"]
+          }
+        },
+        "qwen2.5-coder-3b-instruct": {
+          "name": "Qwen2.5 Coder 3B Instruct (Colab)",
+          "limit": {
+            "context": 32768,
+            "output": 2048
+          },
+          "tool_call": true,
+          "attachment": false,
+          "modalities": {
+            "input": ["text"],
+            "output": ["text"]
+          }
         }
       }
     }

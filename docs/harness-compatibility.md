@@ -132,6 +132,24 @@ recovered to `ready`.
   `limit.context` in agreement and large enough for the harness's prompt plus
   tool schemas.
 
+## Model evaluation for expansion (#8, 2026-12-10)
+
+All candidates were run on the same Colab T4 (15360 MiB), fp16, via the
+`FREEHOST_MODEL_ID` selection path, with streaming, cancellation, and direct
+tool-turn checks. Deployed budget for every profile: 32768 total tokens,
+2048 max output.
+
+| Model | VRAM used | Streaming / cancellation | Tool turn (direct API) | Verdict |
+|---|---|---|---|---|
+| `Qwen/Qwen3-4B-Instruct-2507` (Apache-2.0) | 7833 MiB | 85 chunks, clean cancel | No call on a plain prompt (answered in text, even with `tool_choice=required`); with an explicit "call the tool now" instruction it emitted a correct `bash` call and stopped | **Supported** (`qwen3-4b-instruct-2507`); tool use needs explicit instruction |
+| `Qwen/Qwen2.5-Coder-3B-Instruct` (Apache-2.0) | 6245 MiB | 84 chunks, clean cancel | Default output was a fenced JSON block (`{"name": "bash", ...}`) without `<tool_call>` markers, which the parser does not convert; with explicit format instruction it emitted a parseable call with correct arguments and stopped | **Supported** (`qwen2.5-coder-3b-instruct`) with format-instability caveat |
+| `microsoft/Phi-4-mini-instruct` (MIT) | 7425 MiB | 89 chunks, clean cancel | Emitted improvised pseudo-format text (`` ```bash tool_call name=bash args=... ``) even when instructed; never a parseable `<tool_call>` | **Rejected**: chat-template/tool format incompatible with the `<tool_call>` parser; text generation works but harness tool loops do not |
+
+Cold start on a fresh session (download + load) was roughly 2-4 minutes for
+the 4B-class candidates; downloads persist in the session's HF cache, so
+restarts in the same session load in well under a minute. The existing Qwen2.5
+1.5B/3B profiles are unchanged.
+
 ## Responsibility split
 
 | Concern | Owner |
