@@ -1,7 +1,11 @@
+import asyncio
 from pathlib import Path
 
+import pytest
+
 from freehost.config import Settings
-from freehost.orchestrator import ColabOrchestrator, _BOOTSTRAP
+from freehost.errors import RuntimeUnavailable
+from freehost.orchestrator import ColabOrchestrator, RuntimeManager, _BOOTSTRAP
 
 
 class FakeColab:
@@ -40,3 +44,33 @@ def test_bootstrap_sources_env_and_restarts_agent():
     assert "agent.pid" in _BOOTSTRAP
     assert "nohup python3 remote_agent.py" in _BOOTSTRAP
     assert "127.0.0.1" not in _BOOTSTRAP
+
+
+class FailingOrchestrator:
+    async def start(self):
+        raise RuntimeUnavailable("colab login required")
+
+    async def stop(self):
+        pass
+
+
+def test_manager_surfaces_provisioning_failure_as_runtime_unavailable():
+    manager = RuntimeManager(Settings(runtime="colab"))
+    manager.orchestrator = FailingOrchestrator()
+
+    asyncio.run(manager._initialize())
+
+    assert manager.status == "error"
+    assert "colab login required" in manager.error
+    with pytest.raises(RuntimeUnavailable):
+        asyncio.run(manager.ensure_ready())
+
+
+def test_manager_rejects_requests_before_provisioning_finishes():
+    manager = RuntimeManager(Settings(runtime="colab"))
+    manager.orchestrator = FailingOrchestrator()
+    manager.status = "starting"
+
+    with pytest.raises(RuntimeUnavailable) as raised:
+        asyncio.run(manager.ensure_ready())
+    assert "provisioning" in str(raised.value)
