@@ -343,10 +343,12 @@ Manual smoke test against a real GPU:
   sees it slightly later than a native provider would send it.
 - **1.5B is unreliable at tool selection.** It can produce a tool call, but with a
   large schema it often picks the wrong tool. Use 3B or larger for agent loops.
-- **OpenCode + 3B may not terminate cleanly.** The bash tool executes and its
-  output returns, but the model can loop generating summary-style text instead of
-  finishing (observed twice in repeat verification, 2026-12-10; an earlier run
-  completed in ~31 s). Claude Code completed the same kind of turn cleanly. See
+- **Context budget must fit the harness prompt.** OpenCode's system prompt plus
+  tool schemas need well over 8192 tokens; with too small a budget it loops on
+  context summarization instead of finishing (root-caused by trace capture,
+  2026-12-10). The default budget is the models' native 32768, which fixed it
+  (tool turn completed in 25 s); keep `FREEHOST_CONTEXT_TOKENS` and the harness
+  `limit.context` in agreement. See
   [docs/harness-compatibility.md](docs/harness-compatibility.md).
 - **A stopped session may come back CPU-only.** If a reused session has no GPU,
   FreeHost fails fast and asks you to run `freehost down`, then start again to

@@ -80,6 +80,58 @@ environment. Note: `python -m venv` fails on a stock WSL2 Ubuntu without the
 Stop/restart left no orphaned tunnel, SSH, or proxy processes, and the Colab
 session was released afterwards.
 
+## Issue #7 investigation (2026-12-10, reliability hardening)
+
+### Context limits
+
+- Advertised and enforced limits now agree: `/v1/models` and `/health` expose
+  `FREEHOST_CONTEXT_TOKENS` (default 32768, the Qwen2.5 native window) and
+  `FREEHOST_OUTPUT_TOKENS` (2048). Both API dialects include system, messages,
+  tool schemas, and tool results in the estimate, reserve the effective output
+  budget, and reject over-budget requests with 400. The remote agent applies an
+  exact tokenizer check and rejects instead of truncating.
+- Claude Code still assumes a 1M context for the custom model ID and prints the
+  `unrecognized_model` warning. The Anthropic Messages protocol gives the
+  server no supported way to dictate the client's assumed window; Claude Code
+  offers its own client-side correction (see its model-config docs). FreeHost
+  cannot suppress this warning — documented here rather than claimed fixed.
+
+### Readiness
+
+`/health` in Colab mode now performs a bounded (3 s) probe of the remote
+agent's own `/health` over the existing SSH tunnel — no generation, no second
+SSH session. Semantics: process liveness is implied by the API responding;
+`status`/`ready` report readiness. Probes are serialized; a failed or timed-out
+probe marks the runtime `degraded` with `recovery_error`; during tunnel
+recovery the endpoint reports not-ready without probing; cancellation leaves
+state unchanged. Inference requests still trigger the existing serialized
+recovery path. Verified live: after killing the tunnel, `/health` reported
+`degraded` immediately (no inference request needed), and the next request
+recovered to `ready`.
+
+### OpenCode tool-loop root cause
+
+- Trace capture (logging proxy between OpenCode and FreeHost, redacted): at an
+  8192 harness limit, OpenCode made 115 requests for one tiny task — 1 main
+  turn (bash tool call, correct), then ~113 context-summarization requests
+  (`finish_reason=stop`, no tool calls). OpenCode's system prompt plus its 10
+  tool schemas estimate ~13.8k tokens, so its compaction kept triggering; each
+  summary response fed the next summarization request. Earlier still, the
+  remote agent silently left-truncated prompts to 8192 tokens, cutting the
+  system prompt — compounding the confusion.
+- Same backend, direct API with a single-tool schema: clean two-turn stop
+  (`tool_calls` → `stop`). Claude Code: clean completion. Finishes, tool
+  history, usage, and stop reasons were correct in the trace — no FreeHost
+  protocol defect in tool-call parsing or translation.
+- Fix that the evidence supports: default context budget raised to the models'
+  native 32768 (advertised and enforced consistently). With matching server and
+  harness limits, the identical OpenCode tool turn completed in 25 s with exit
+  0: 3 requests (title, tool call, final answer), `bash` executed once. No loop
+  limits or agent-loop logic added to FreeHost; the harness still owns its loop.
+  Workaround for custom setups: keep `FREEHOST_CONTEXT_TOKENS` and the harness
+  `limit.context` in agreement and large enough for the harness's prompt plus
+  tool schemas.
+
 ## Responsibility split
 
 | Concern | Owner |
