@@ -1,5 +1,13 @@
 # Architecture and trust boundaries
 
+## Product boundary
+
+FreeHost is a model-backend and compute-orchestration layer for existing AI
+harnesses. It is not itself an agent harness. External clients (OpenCode, Claude
+Code, other compatible clients) keep their agent loops, tool execution, approvals,
+context assembly, and terminal/filesystem access; FreeHost owns the local API,
+runtime selection, lifecycle, streaming delivery, and compute-provider integration.
+
 ## Components
 
 - **Local client:** any OpenAI-compatible or Anthropic-compatible client on the host

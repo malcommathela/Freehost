@@ -13,6 +13,18 @@ Claude Code both complete real tool-executing turns against it. See
 [Verified against a real runtime](#verified-against-a-real-runtime) and the
 [compatibility matrix](#compatibility-matrix) for exact versions and limits.
 
+## Product boundary
+
+FreeHost is a model backend and compute-orchestration layer for existing AI
+harnesses. It is not a harness, IDE, chat UI, or replacement for OpenCode, Claude
+Code, or any other client.
+
+The harness keeps its agent loop, tools, approvals, filesystem and terminal access,
+and user experience. FreeHost provides the local API, runtime selection, Colab
+lifecycle, the secure data path, streaming, and protocol translation. See
+[docs/harness-compatibility.md](docs/harness-compatibility.md) for what was tested
+and what "supported" means here.
+
 ## How it works
 
 ```text
@@ -232,6 +244,9 @@ Tool calls are parsed from the model's `<tool_call>` block and emitted as one
 OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation
 finishes, not token by token. Harnesses accept this, but a tool call is not visible
 until the model stops generating.
+
+The same results, with the required-test checklist and reproduction notes, are in
+[docs/harness-compatibility.md](docs/harness-compatibility.md).
 
 The 1.5B model can emit a tool call but often picks the wrong tool from a large
 schema (for example, Claude Code's 14-tool set); that is a model-capability limit,
