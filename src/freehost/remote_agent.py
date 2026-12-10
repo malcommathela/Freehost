@@ -32,7 +32,7 @@ import uvicorn
 MODEL = os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
 TOKEN = os.getenv("FREEHOST_INFERENCE_TOKEN", "")
 ENGINE = "transformers"
-MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "16384"))
+MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "32768"))
 MAX_OUTPUT_TOKENS = int(os.getenv("FREEHOST_MAX_OUTPUT_TOKENS", "2048"))
 DEFAULT_MAX_NEW_TOKENS = 512
 

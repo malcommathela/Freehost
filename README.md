@@ -279,7 +279,7 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_SSH_KEY` | `~/.ssh/id_ed25519` | Key used for the SSH proxy |
 | `FREEHOST_BOOT_TIMEOUT` | `300` | Seconds to wait for the model |
 | `FREEHOST_REQUEST_TIMEOUT` | `300` | Per-request streaming timeout |
-| `FREEHOST_CONTEXT_TOKENS` | `16384` | Total token budget (input + output) advertised to harnesses and enforced locally and remotely; over-budget requests are rejected, not truncated |
+| `FREEHOST_CONTEXT_TOKENS` | `32768` | Total token budget (input + output) advertised to harnesses and enforced locally and remotely; over-budget requests are rejected, not truncated |
 | `FREEHOST_OUTPUT_TOKENS` | `2048` | Max generated tokens per request |
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
