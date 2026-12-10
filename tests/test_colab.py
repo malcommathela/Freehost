@@ -147,3 +147,21 @@ def test_exec_failure_surfaces_actionable_error():
     with pytest.raises(ColabCommandError) as raised:
         ColabCLI(runner=runner).exec_shell("freehost", "false")
     assert "Connection refused" in str(raised.value)
+
+
+class AnyRunner:
+    def __init__(self):
+        self.calls = []
+
+    def run(self, args, *, timeout):
+        self.calls.append(tuple(args))
+        return CommandResult(tuple(args), 0, "remote output")
+
+
+def test_exec_python_uses_kernel_instead_of_an_extra_ssh_session():
+    runner = AnyRunner()
+    result = ColabCLI(runner=runner).exec_python("freehost", "print('hello')")
+    assert result.stdout == "remote output"
+    assert runner.calls[0][1] == "exec"
+    assert "-s" in runner.calls[0] and "freehost" in runner.calls[0]
+    assert "-f" in runner.calls[0]

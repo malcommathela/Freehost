@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import re
 import subprocess
+import tempfile
 from typing import Protocol, Sequence
 
 from .errors import (
@@ -253,6 +255,25 @@ class ColabCLI:
         )
         if result.returncode != 0:
             self._raise_for("remote command", result)
+        return result
+
+    def exec_python(
+        self, name: str, code: str, *, timeout: float = 120.0
+    ) -> CommandResult:
+        descriptor, path = tempfile.mkstemp(prefix="freehost-exec-", suffix=".py")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(code)
+            result = self._run(
+                "exec", "-s", name, "-f", path, timeout=timeout
+            )
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        if result.returncode != 0:
+            self._raise_for("remote Python execution", result)
         return result
 
     def upload(self, name: str, local_path: str, remote_path: str) -> None:

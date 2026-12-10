@@ -7,9 +7,14 @@ from freehost.orchestrator import ColabOrchestrator, _BOOTSTRAP
 class FakeColab:
     def __init__(self):
         self.uploads = []
+        self.commands = []
 
     def upload(self, session, local_path, remote_path):
         self.uploads.append((remote_path, Path(local_path).read_text(encoding="utf-8")))
+
+    def exec_shell(self, session, script, timeout=120.0):
+        self.commands.append(script)
+        return None
 
 
 def test_upload_sends_agent_and_private_env_without_leaking_token():
@@ -32,6 +37,6 @@ def test_upload_sends_agent_and_private_env_without_leaking_token():
 def test_bootstrap_sources_env_and_restarts_agent():
     assert "set -a" in _BOOTSTRAP
     assert ". /content/freehost/env" in _BOOTSTRAP
-    assert "pkill -f '[r]emote_agent.py'" in _BOOTSTRAP
+    assert "agent.pid" in _BOOTSTRAP
     assert "nohup python3 remote_agent.py" in _BOOTSTRAP
     assert "127.0.0.1" not in _BOOTSTRAP

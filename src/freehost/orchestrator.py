@@ -26,7 +26,10 @@ mkdir -p /content/freehost
 chmod 700 /content/freehost
 chmod 600 /content/freehost/env
 cd /content/freehost
-pkill -f '[r]emote_agent.py' >/dev/null 2>&1 || true
+if [ -f /content/freehost/agent.pid ]; then
+  kill "$(cat /content/freehost/agent.pid)" >/dev/null 2>&1 || true
+  sleep 1
+fi
 if ! python3 -c 'import fastapi, uvicorn, transformers, torch' >/dev/null 2>&1; then
   echo FREEHOST_BOOTSTRAP=installing
   python3 -m pip install -q --no-input fastapi uvicorn 'transformers>=4.45,<6'
@@ -35,6 +38,7 @@ set -a
 . /content/freehost/env
 set +a
 nohup python3 remote_agent.py >> /content/freehost/server.log 2>&1 &
+echo $! > /content/freehost/agent.pid
 echo FREEHOST_PID=$!
 """
 
@@ -86,6 +90,7 @@ class ColabOrchestrator:
 
         self._token = secrets.token_urlsafe(32)
         await asyncio.to_thread(self._upload, session.name, self._token)
+        await asyncio.to_thread(self._launch_agent, session.name)
 
         tunnel = SSHTunnel(
             session=session.name,
@@ -105,7 +110,6 @@ class ColabOrchestrator:
             timeout=self.settings.request_timeout,
         )
         try:
-            await asyncio.to_thread(self._launch_agent, session.name)
             await self._wait_ready(remote, self.settings.boot_timeout)
         except Exception:
             await asyncio.to_thread(self._diagnose, session.name)
@@ -126,6 +130,11 @@ class ColabOrchestrator:
         agent = Path(__file__).with_name(AGENT_NAME)
         if not agent.exists():
             raise RuntimeUnavailable("remote inference agent is missing from the installation")
+        self.colab.exec_shell(
+            session,
+            f"mkdir -p {REMOTE_DIR} && chmod 700 {REMOTE_DIR}",
+            timeout=60.0,
+        )
         self.colab.upload(session, str(agent), f"{REMOTE_DIR}/{AGENT_NAME}")
 
         values = {
@@ -190,10 +199,13 @@ class ColabOrchestrator:
         )
 
     def _diagnose(self, session: str) -> None:
+        code = (
+            "from pathlib import Path\n"
+            "path = Path('/content/freehost/server.log')\n"
+            "print(path.read_text(errors='replace')[-4000:] if path.exists() else 'no log')\n"
+        )
         try:
-            result = self.colab.exec_shell(
-                session, f"tail -n 40 {REMOTE_DIR}/{LOG_NAME}", timeout=30.0
-            )
+            result = self.colab.exec_python(session, code, timeout=60.0)
         except FreeHostError as exc:
             self.log.warning("remote diagnostics unavailable: %s", exc)
             return
