@@ -18,7 +18,6 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
         ModelProfile("qwen2.5-3b-instruct", "Qwen/Qwen2.5-3B-Instruct"),
         ModelProfile("qwen3-4b-instruct-2507", "Qwen/Qwen3-4B-Instruct-2507"),
         ModelProfile("qwen2.5-coder-3b-instruct", "Qwen/Qwen2.5-Coder-3B-Instruct"),
-        ModelProfile("phi-4-mini-instruct", "microsoft/Phi-4-mini-instruct"),
     )
 }
 

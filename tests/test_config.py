@@ -61,10 +61,10 @@ def test_unknown_model_id_with_explicit_model_allowed(monkeypatch):
 
 
 def test_context_override_beats_profile(monkeypatch):
-    monkeypatch.setenv("FREEHOST_MODEL_ID", "phi-4-mini-instruct")
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen3-4b-instruct-2507")
     monkeypatch.setenv("FREEHOST_CONTEXT_TOKENS", "8192")
     settings = Settings.from_env()
-    assert settings.model == "microsoft/Phi-4-mini-instruct"
+    assert settings.model == "Qwen/Qwen3-4B-Instruct-2507"
     assert settings.context_tokens == 8192
 
 
