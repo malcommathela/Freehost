@@ -17,14 +17,18 @@ from .errors import (
     ColabNotInstalled,
     ColabQuotaExceeded,
     FreeHostError,
+    InvalidRequest,
     RemoteInferenceError,
     RuntimeUnavailable,
     TunnelError,
+    UnsupportedContent,
 )
 from .orchestrator import RuntimeManager
 from .runtime import MockRuntime, Runtime
 
 log = logging.getLogger("freehost")
+
+TEXT_PART_TYPES = {"text", "input_text", "tool_use"}
 
 
 class Message(BaseModel):
@@ -42,6 +46,7 @@ class ChatRequest(BaseModel):
     stream: bool = False
     temperature: float | None = None
     max_tokens: int | None = None
+    max_completion_tokens: int | None = None
     tools: list[dict[str, Any]] | None = None
     tool_choice: Any = None
     stop: Any = None
@@ -64,11 +69,68 @@ class AnthropicRequest(BaseModel):
     stop_sequences: list[str] | None = None
     stream: bool = False
     tools: list[dict[str, Any]] | None = None
+    tool_choice: Any = None
+
+
+def ensure_text_only(content: Any) -> None:
+    if isinstance(content, list):
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind == "tool_result":
+                ensure_text_only(part.get("content"))
+                continue
+            if kind in TEXT_PART_TYPES or kind is None:
+                continue
+            raise UnsupportedContent(
+                f"content type '{kind}' is not supported: FreeHost models are text only"
+            )
+    elif isinstance(content, dict):
+        kind = content.get("type")
+        if kind is not None and kind not in TEXT_PART_TYPES:
+            raise UnsupportedContent(
+                f"content type '{kind}' is not supported: FreeHost models are text only"
+            )
+
+
+def openai_tool_choice(choice: Any) -> Any:
+    if choice is None:
+        return None
+    if not isinstance(choice, dict):
+        raise InvalidRequest("tool_choice must be an object")
+    kind = choice.get("type")
+    if kind == "auto":
+        return "auto"
+    if kind == "any":
+        return "required"
+    if kind == "none":
+        return "none"
+    if kind == "tool":
+        name = choice.get("name")
+        if not isinstance(name, str) or not name:
+            raise InvalidRequest("tool_choice of type 'tool' requires a name")
+        return {"type": "function", "function": {"name": name}}
+    raise InvalidRequest(f"unsupported tool_choice type: {kind}")
+
+
+def anthropic_stop(
+    finish: str | None, has_tool_calls: bool, stop_sequence: str | None
+) -> tuple[str, str | None]:
+    if has_tool_calls:
+        return "tool_use", None
+    if finish == "length":
+        return "max_tokens", None
+    if finish == "stop_sequence" or stop_sequence:
+        return "stop_sequence", stop_sequence
+    return "end_turn", None
 
 
 def flatten_content(content: Any) -> str:
     if isinstance(content, str):
         return content
+    if isinstance(content, dict):
+        return content["text"] if isinstance(content.get("text"), str) else ""
     if isinstance(content, list):
         parts: list[str] = []
         for part in content:
@@ -101,6 +163,7 @@ def anthropic_messages_to_openai(
         converted.append({"role": "system", "content": system_text})
     for message in messages:
         content = message.content
+        ensure_text_only(content)
         if isinstance(content, str) or content is None:
             converted.append(
                 {"role": message.role, "content": flatten_content(content)}
@@ -173,6 +236,13 @@ def anthropic_tool_blocks(message: dict[str, Any]) -> list[dict[str, Any]]:
     return blocks
 
 
+def estimate_tokens(messages: list[dict[str, Any]], tools: Any = None) -> int:
+    serialized = json.dumps(
+        {"messages": messages, "tools": tools or []}, ensure_ascii=False
+    )
+    return max(1, len(serialized) // 4 + 4 * len(messages))
+
+
 def sse_event(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
@@ -182,6 +252,8 @@ def sse_data(payload: dict[str, Any]) -> str:
 
 
 def _http_error(exc: FreeHostError) -> HTTPException:
+    if isinstance(exc, (UnsupportedContent, InvalidRequest)):
+        return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, RemoteInferenceError) and exc.status_code in (400, 404, 422):
         return HTTPException(status_code=exc.status_code, detail=str(exc))
     if isinstance(exc, (RuntimeUnavailable, ColabAuthRequired, ColabNotInstalled, ColabQuotaExceeded)):
@@ -194,10 +266,12 @@ def _http_error(exc: FreeHostError) -> HTTPException:
 def create_app(
     settings: Settings | None = None,
     runtime: Runtime | None = None,
+    manager: RuntimeManager | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     mock = runtime or (MockRuntime() if settings.runtime == "mock" else None)
-    manager = RuntimeManager(settings) if mock is None else None
+    if manager is None and mock is None:
+        manager = RuntimeManager(settings)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -236,6 +310,9 @@ def create_app(
                 "model": settings.model_id,
                 "session": settings.colab_session,
                 "error": manager.error,
+                "recovery_error": manager.recovery_error,
+                "context_tokens": settings.context_tokens,
+                "output_tokens": settings.output_tokens,
                 **manager.state,
             }
         return {"status": "ok", "runtime": "mock", "model": mock.name if mock else None}
@@ -249,6 +326,9 @@ def create_app(
                     "id": model_id(),
                     "object": "model",
                     "owned_by": "freehost",
+                    "context_length": settings.context_tokens,
+                    "max_output_tokens": settings.output_tokens,
+                    "capabilities": {"input": ["text"], "output": ["text"], "tools": True},
                 }
             ],
         }
@@ -257,6 +337,7 @@ def create_app(
         payload = request.model_dump(exclude_none=True)
         messages = []
         for message in request.messages:
+            ensure_text_only(message.content)
             entry: dict[str, Any] = {
                 "role": message.role,
                 "content": flatten_content(message.content),
@@ -271,14 +352,26 @@ def create_app(
             payload["model"] = settings.model
         return payload
 
+    async def runtime_or_http_error() -> Runtime:
+        try:
+            return await active_runtime()
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
+
     @app.post("/v1/chat/completions")
     async def chat_completions(request: ChatRequest, http_request: Request):
         requested = request.model or model_id()
         if requested not in allowed_models():
             raise HTTPException(status_code=404, detail=f"Unknown model: {requested}")
 
-        r = await active_runtime()
-        payload = build_chat_payload(request)
+        try:
+            r = await runtime_or_http_error()
+        except HTTPException:
+            raise
+        try:
+            payload = build_chat_payload(request)
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
 
         if request.stream:
             stream = r.stream_chat(payload)
@@ -317,12 +410,17 @@ def create_app(
 
     @app.post("/v1/messages")
     async def anthropic_messages(request: AnthropicRequest, http_request: Request):
-        r = await active_runtime()
-        messages = anthropic_messages_to_openai(request.messages, request.system)
+        try:
+            r = await runtime_or_http_error()
+            ensure_text_only(request.system)
+            messages = anthropic_messages_to_openai(request.messages, request.system)
+            choice = openai_tool_choice(request.tool_choice)
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
         payload: dict[str, Any] = {
             "model": settings.model if manager is not None else model_id(),
             "messages": messages,
-            "max_tokens": request.max_tokens,
+            "max_tokens": min(request.max_tokens, settings.output_tokens),
             "stream": request.stream,
         }
         if request.temperature is not None:
@@ -334,6 +432,8 @@ def create_app(
         tools = openai_tools_from_anthropic(request.tools)
         if tools:
             payload["tools"] = tools
+            if choice is not None:
+                payload["tool_choice"] = choice
 
         message_id = f"msg_{uuid.uuid4().hex}"
         if not request.stream:
@@ -341,21 +441,22 @@ def create_app(
                 result = await r.complete_chat(payload)
             except FreeHostError as exc:
                 raise _http_error(exc) from exc
-            choice = result["choices"][0]
-            blocks = anthropic_tool_blocks(choice["message"])
+            answer = result["choices"][0]
+            blocks = anthropic_tool_blocks(answer["message"])
             usage = result.get("usage", {})
+            stop_reason, stop_sequence = anthropic_stop(
+                answer.get("finish_reason"),
+                any(block["type"] == "tool_use" for block in blocks),
+                (result.get("freehost") or {}).get("stop_sequence"),
+            )
             return {
                 "id": message_id,
                 "type": "message",
                 "role": "assistant",
                 "model": model_id(),
                 "content": blocks or [{"type": "text", "text": ""}],
-                "stop_reason": (
-                    "tool_use"
-                    if any(block["type"] == "tool_use" for block in blocks)
-                    else "end_turn"
-                ),
-                "stop_sequence": None,
+                "stop_reason": stop_reason,
+                "stop_sequence": stop_sequence,
                 "usage": {
                     "input_tokens": usage.get("prompt_tokens", 0),
                     "output_tokens": usage.get("completion_tokens", 0),
@@ -373,6 +474,8 @@ def create_app(
         async def events() -> AsyncIterator[str]:
             output_tokens = 0
             tool_calls: list[dict[str, Any]] = []
+            finish_reason: str | None = None
+            matched_stop: str | None = None
             yield sse_event(
                 "message_start",
                 {
@@ -417,6 +520,11 @@ def create_app(
                     usage = item.get("usage")
                     if usage:
                         output_tokens = usage.get("completion_tokens", output_tokens)
+                    if item.get("freehost"):
+                        matched_stop = item["freehost"].get("stop_sequence")
+                    item_choice = (item.get("choices") or [{}])[0]
+                    if item_choice.get("finish_reason"):
+                        finish_reason = item_choice["finish_reason"]
             except FreeHostError as exc:
                 yield sse_event(
                     "error",
@@ -458,13 +566,16 @@ def create_app(
                     "content_block_stop",
                     {"type": "content_block_stop", "index": position},
                 )
+            stop_reason, stop_sequence = anthropic_stop(
+                finish_reason, bool(tool_calls), matched_stop
+            )
             yield sse_event(
                 "message_delta",
                 {
                     "type": "message_delta",
                     "delta": {
-                        "stop_reason": "tool_use" if tool_calls else "end_turn",
-                        "stop_sequence": None,
+                        "stop_reason": stop_reason,
+                        "stop_sequence": stop_sequence,
                     },
                     "usage": {"output_tokens": output_tokens},
                 },
@@ -479,10 +590,13 @@ def create_app(
 
     @app.post("/v1/messages/count_tokens")
     async def count_tokens(request: AnthropicRequest) -> dict[str, int]:
-        text = flatten_content(request.system)
-        for message in request.messages:
-            text += flatten_content(message.content)
-        return {"input_tokens": max(1, len(text) // 4)}
+        try:
+            ensure_text_only(request.system)
+            messages = anthropic_messages_to_openai(request.messages, request.system)
+        except FreeHostError as exc:
+            raise _http_error(exc) from exc
+        tools = openai_tools_from_anthropic(request.tools)
+        return {"input_tokens": estimate_tokens(messages, tools)}
 
     return app
 

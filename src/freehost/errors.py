@@ -37,3 +37,11 @@ class RemoteInferenceError(FreeHostError):
 
 class RuntimeUnavailable(FreeHostError):
     pass
+
+
+class UnsupportedContent(FreeHostError):
+    pass
+
+
+class InvalidRequest(FreeHostError):
+    pass
