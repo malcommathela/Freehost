@@ -16,8 +16,9 @@
   `ProxyCommand`, forwarding `127.0.0.1:18080` on both ends over one
   SSH-over-WebSocket connection.
 - **Remote agent (`remote_agent.py`):** a standalone FastAPI server uploaded into
-  the VM. Loads Transformers models onto CUDA (fp16) or CPU (fp32), streams with
-  `TextIteratorStreamer`, enforces a bearer token, and binds `127.0.0.1`.
+  the VM. Loads Transformers models onto CUDA (fp16) or CPU (fp32), streams text
+  with `TextIteratorStreamer`, parses `<tool_call>` blocks into OpenAI tool calls,
+  enforces a bearer token, and binds `127.0.0.1`.
 - **Hugging Face:** model source. Weights are downloaded to the VM disk and loaded
   into VM RAM/VRAM. They never stream into local RAM.
 
@@ -65,6 +66,11 @@ that fails, it reports a recoverable runtime-loss error instead of hanging.
 - The local API forwards chunks as they arrive, rewriting only the model ID.
 - Anthropic clients get `message_start`, `content_block_start`,
   `content_block_delta`, `content_block_stop`, `message_delta`, `message_stop`.
+- Tool calls: the remote agent passes OpenAI `tools` into the chat template, detects
+  `<tool_call>` blocks in the generated text, and emits one `tool_calls` delta with
+  `finish_reason=tool_calls`. The local API forwards it for OpenAI clients and
+  converts it to `tool_use` blocks (`input_json_delta`, `stop_reason=tool_use`) for
+  Anthropic clients. Incoming `tool_result` blocks become `role: tool` messages.
 - Client disconnect sets a cancellation event on the remote; generation stops at the
   next token boundary.
 
@@ -90,12 +96,16 @@ that fails, it reports a recoverable runtime-loss error instead of hanging.
       tunnel; forward verified end to end).
 - [x] Real model output streams through the local API.
 - [x] Cancellation stops generation (721 ms) without killing the runtime.
+- [x] Tool calls round-trip through the OpenAI and Anthropic dialects and are
+      executed by OpenCode and Claude Code.
 - [x] Tunnel loss is detected and restarted; unrecoverable loss returns a clear
       error. Full session re-provisioning after expiry is not automated yet.
 
 ## Known gaps
 
-- Text-only: no tool-call deltas, images, or audio.
+- Multimodal inputs are not translated.
+- Tool calls are delivered as a single post-generation delta, not streamed token by
+  token.
 - A stopped or expired Colab VM requires a FreeHost restart to reprovision.
 - Single model per process; no model switching at runtime.
 - Free-tier SSH allows one session, which shapes the launch/diagnostic design above.

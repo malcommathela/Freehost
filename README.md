@@ -7,11 +7,11 @@ endpoint on your own machine. It handles the GPU runtime lifecycle, the secure d
 path, and the protocol translation. The external agent harness (OpenCode, Claude
 Code, any OpenAI client) stays unchanged and runs its own agent loop and tools.
 
-**Status: end-to-end proof, single model, single harness class.** A real
-`Qwen/Qwen2.5-1.5B-Instruct` running on a Colab T4 streams tokens through the local
-API. See [Verified against a real runtime](#verified-against-a-real-runtime) for
-the exact measurements and [Limitations](#limitations) for what this proof does not
-cover.
+**Status: end-to-end proof.** A real `Qwen/Qwen2.5-1.5B-Instruct` (and 3B for tool
+use) running on a Colab T4 streams tokens through the local API, and OpenCode and
+Claude Code both complete real tool-executing turns against it. See
+[Verified against a real runtime](#verified-against-a-real-runtime) and the
+[compatibility matrix](#compatibility-matrix) for exact versions and limits.
 
 ## How it works
 
@@ -176,8 +176,10 @@ Config reloads live. Run `/models`, pick `FreeHost`, and use it normally. The
 expects a credential field.
 
 Verified with OpenCode 1.18.35: `opencode run -m
-freehost/qwen2.5-1.5b-instruct "..."` returned a real completion in 18.8 s, and the
-request appeared in the FreeHost log as `POST /v1/chat/completions`.
+freehost/qwen2.5-1.5b-instruct "..."` returned a real completion in 18.8 s, and a
+bash-tool turn against Qwen2.5-3B ran `echo opencode-3b-tool` and reported the
+output in 31.4 s. Requests appear in the FreeHost log as
+`POST /v1/chat/completions`.
 
 ### Claude Code
 
@@ -194,12 +196,46 @@ claude
 `examples/claude-code.env` contains the full set, including
 `ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
 
-Verified with Claude Code 2.1.337: `claude -p "..." --max-turns 1` returned the
-model's answer in 5.1 s with exit code 0. Claude Code warns that it does not know
-the context window for a non-Claude model ID; the request still succeeds.
+For tool-driven turns use the 3B model, which follows tool instructions much more
+reliably than 1.5B:
 
-The adapter is text-only: tool use is not translated, so Claude Code features that
-require tools will not work. See [Limitations](#limitations).
+```bash
+export FREEHOST_MODEL=Qwen/Qwen2.5-3B-Instruct
+export FREEHOST_MODEL_ID=qwen2.5-3b-instruct
+export ANTHROPIC_MODEL=qwen2.5-3b-instruct
+```
+
+Claude Code warns that it does not know the context window for a non-Claude model
+ID; the request still succeeds.
+
+Verified with Claude Code 2.1.337: a plain `claude -p` turn returned the model's
+answer in 5.1 s, and a `--allowedTools "Bash"` turn ran `echo claude-tool-test` and
+reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
+
+### Compatibility matrix
+
+| Capability | OpenCode 1.18.35 | Claude Code 2.1.337 |
+|---|---|---|
+| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | `ANTHROPIC_BASE_URL` |
+| Endpoint used | `/v1/chat/completions` | `/v1/messages` (stream) |
+| Streaming output | Yes, incremental | Yes, incremental |
+| Multi-turn roles | Yes | Yes |
+| Model selection | `provider/model` | `ANTHROPIC_MODEL` |
+| Tool calls | Yes, harness executed `bash` | Yes, harness executed `Bash` |
+| Tool results returned | Yes (OpenAI `role: tool`) | Yes (`tool_result` translated) |
+| Cancellation | Client close stops generation | Client close stops generation |
+| Runtime loss | `503` with reason | `503` with reason |
+| Context-window warning | N/A | Warns for non-Claude IDs |
+| Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B |
+
+Tool calls are parsed from the model's `<tool_call>` block and emitted as one
+OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation
+finishes, not token by token. Harnesses accept this, but a tool call is not visible
+until the model stops generating.
+
+The 1.5B model can emit a tool call but often picks the wrong tool from a large
+schema (for example, Claude Code's 14-tool set); that is a model-capability limit,
+not a protocol failure. Use 3B or larger for real tool loops.
 
 ## Configuration
 
@@ -223,19 +259,26 @@ require tools will not work. See [Limitations](#limitations).
 ## Verified against a real runtime
 
 Run on 2026-12-09/10 with `google-colab-cli` 0.8.1, a T4 session, and
-`Qwen/Qwen2.5-1.5B-Instruct` (fp16, Transformers 5.24.1, torch 2.14.1+cu130):
+`Qwen/Qwen2.5-1.5B-Instruct` (fp16, Transformers 5.24.1, torch 2.14.1+cu130).
+Tool turns used `Qwen/Qwen2.5-3B-Instruct` on the same T4.
 
 | Measurement | Result |
 |---|---|
-| Cold provision to ready (fresh session, model download + load) | 64 s wall, 45 s model load |
-| VRAM after load | 3.2 GB of 14.9 GB |
+| Cold provision to ready (fresh session, 1.5B download + load) | 64 s wall, 45 s model load |
+| Warm restart (cached weights, 1.5B) | 12.9 s model load |
+| 3B model load (fresh download) | 73.6 s |
+| VRAM after 1.5B load | 3.2 GB of 14.9 GB |
 | Time to first token through the local API | 2.4 s |
-| Remote decode throughput | 21.5 tokens/s (96-token reply) |
+| Remote decode throughput | 21.5 tokens/s (96-token reply, 1.5B) |
 | Streaming granularity | 86 incremental chunks |
 | Client cancellation | closed after 5 chunks in 1.2 s; next request returned `ok` |
 | Anthropic `/v1/messages` stream | 16 events, first delta at 1.0 s |
-| OpenCode 1.18.35 end-to-end | 18.8 s for a one-sentence prompt |
-| Claude Code 2.1.337 end-to-end | 5.1 s, exit 0 |
+| OpenAI tool call (stream and non-stream) | `finish_reason=tool_calls`, correct arguments |
+| Anthropic tool call | one `tool_use` block, `stop_reason=tool_use` |
+| OpenCode 1.18.35 plain turn | 18.8 s |
+| OpenCode 1.18.35 bash-tool turn (3B) | 31.4 s, command executed |
+| Claude Code 2.1.337 plain turn | 5.1 s, exit 0 |
+| Claude Code 2.1.337 Bash-tool turn (3B) | 16.4 s, command executed, exit 0 |
 
 An earlier run measured 1.65 s TTFT and 27.6 tokens/s; Colab's shared T4 makes
 throughput vary between runs.
@@ -265,13 +308,17 @@ Manual smoke test against a real GPU:
 
 ## Limitations
 
-- **One model, text only.** No images, audio, embeddings, or tool-call translation.
+- **Text only.** No images, audio, or embeddings. One model per process; switching
+  models requires a restart.
+- **Tool calls are not incremental.** A tool call is parsed from the model's
+  `<tool_call>` output and sent as one delta after generation ends, so the harness
+  sees it slightly later than a native provider would send it.
+- **1.5B is unreliable at tool selection.** It can produce a tool call, but with a
+  large schema it often picks the wrong tool. Use 3B or larger for agent loops.
 - **Free-tier Colab allows one SSH session.** A one-shot `colab ssh` command fails
   while the tunnel is open (`HTTP 429`). FreeHost therefore launches the agent and
   runs diagnostics through the Jupyter kernel, not a second SSH session. If a
   previous SSH client died, `colab ssh --force` clears the stale session.
-- **No streaming tool calls.** Claude Code and OpenCode tool use depends on
-  structured tool-call deltas that the adapter does not emit.
 - **Colab sessions expire.** Recovery currently means restarting FreeHost; the
   tunnel is restarted automatically, but a stopped VM needs reprovisioning.
 - **Colibri was evaluated and rejected for this proof.** It targets very large MoE
@@ -298,7 +345,7 @@ Manual smoke test against a real GPU:
 4. ~~Secure transport.~~ Done (authenticated SSH-over-WebSocket loopback forward).
 5. ~~End-to-end streaming.~~ Done for text; see measurements above.
 6. Local runtime behind the same `Runtime` interface — future.
-7. Tool-call and multimodal translation — future.
+7. Multimodal translation and true incremental tool deltas — future.
 8. Better recovery from expired Colab sessions — future.
 
 ## License

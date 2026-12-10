@@ -12,6 +12,9 @@
       "models": {
         "qwen2.5-1.5b-instruct": {
           "name": "Qwen2.5 1.5B Instruct (Colab)"
+        },
+        "qwen2.5-3b-instruct": {
+          "name": "Qwen2.5 3B Instruct (Colab)"
         }
       }
     }
