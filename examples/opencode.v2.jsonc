@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "freehost/qwen2.5-1.5b-instruct",
+  "providers": {
+    "freehost": {
+      "name": "FreeHost",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8787/v1",
+        "apiKey": "freehost-local"
+      },
+      "models": {
+        "qwen2.5-1.5b-instruct": {
+          "name": "Qwen2.5 1.5B Instruct (Colab)"
+        }
+      }
+    }
+  }
+}

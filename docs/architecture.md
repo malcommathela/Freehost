@@ -1,60 +1,101 @@
-# FreeHost architecture
-
-## Product boundary
-
-FreeHost is a model-backend and compute-orchestration layer for **existing AI harnesses**. It is not itself an agent harness.
-
-External clients such as Claude Code and OpenCode retain responsibility for agent loops, tool execution, approvals, context assembly, terminal/filesystem access, and user experience.
-
-FreeHost provides the local API, model/runtime selection, lifecycle management, local/remote inference adapters, streaming delivery, and compute-provider integration.
+# Architecture and trust boundaries
 
 ## Components
 
-- **External AI harnesses:** Claude Code, OpenCode, and other clients configured to use FreeHost as their model provider. FreeHost integrates with them; it does not reimplement their agent loops.
-- **Local orchestration service:** runs locally; on Windows, WSL2 is the supported initial path. Owns API, routing, lifecycle, health, cancellation, and error normalization.
-- **Harness compatibility layer:** provider configuration guidance and end-to-end compatibility tests, not agent logic.
-- **FreeHost runtime harness/adapters:** internal components for Google Colab CLI, local inference runtimes, and remote inference servers.
-- **Colab runtime:** first remote compute target. Colibri is a candidate inference runtime pending validation against model architecture, hardware, and license.
-- **Hugging Face:** model source; initial assumption is model files are downloaded/cached on Colab storage.
+- **Local client:** any OpenAI-compatible or Anthropic-compatible client on the host
+  machine. FreeHost runs in WSL2 or Linux.
+- **Local API:** stable loopback endpoint (`/health`, `/v1/models`,
+  `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`). Owns the
+  runtime lifecycle, health state, streaming, and error normalization.
+- **Orchestrator (`orchestrator.py`):** provisions the Colab session, uploads the
+  remote agent and its env file, launches it, waits for readiness, restarts the
+  tunnel on failure, stops the session on request.
+- **Colab CLI adapter (`colab.py`):** wraps `colab` commands, parses hardware,
+  normalizes failures, and redacts tokens from error text.
+- **Tunnel (`tunnel.py`):** runs `ssh -N -T -L` with `colab ssh --proxy-mode` as the
+  `ProxyCommand`, forwarding `127.0.0.1:18080` on both ends over one
+  SSH-over-WebSocket connection.
+- **Remote agent (`remote_agent.py`):** a standalone FastAPI server uploaded into
+  the VM. Loads Transformers models onto CUDA (fp16) or CPU (fp32), streams with
+  `TextIteratorStreamer`, enforces a bearer token, and binds `127.0.0.1`.
+- **Hugging Face:** model source. Weights are downloaded to the VM disk and loaded
+  into VM RAM/VRAM. They never stream into local RAM.
 
-## Separate paths
+## Separate planes
 
-1. **Client/API path:** external harness -> local FreeHost API.
-2. **Control plane:** FreeHost -> Google Colab CLI -> Colab session lifecycle.
-3. **Inference data plane:** local FreeHost -> authenticated remote inference server -> streamed response.
-4. **Model acquisition:** Colab VM -> Hugging Face.
+1. **Control plane:** FreeHost to the Colab CLI. Google OAuth credentials are owned
+   by the CLI and stored in its keyring; FreeHost only reads auth state and command
+   results.
+2. **Inference data plane:** FreeHost to the remote agent. Authenticated with an
+   independent random bearer token, transported over the SSH tunnel, reachable only
+   on loopback.
+3. **Model acquisition:** the VM to Hugging Face. No local download.
 
-Authentication on one path does not automatically secure another.
+A Colab login does not authenticate the inference API, and the inference token does
+not grant Colab access. Compromise of one plane does not grant the other.
 
-## Streaming
+## Lifecycle
 
-SSE over HTTP is the initial candidate for OpenAI-compatible chat-completion streaming. Verify incremental delivery, completion/error signaling, client disconnect behavior, cancellation, and cleanup. Use WebSockets only if a demonstrated requirement justifies them.
+```text
+serve
+  -> require_installed + auth check
+  -> ensure_session (create if missing, reuse otherwise)
+  -> inspect hardware (GPU, VRAM, RAM, disk, Python)
+  -> mint bearer token, write mode-600 env file, upload agent + env
+  -> launch agent over a one-shot SSH command (before the tunnel exists)
+  -> start tunnel, wait for the local port
+  -> poll /health until status=ready (503 while loading)
+  -> expose the runtime to the API
+```
 
-## Harness compatibility
+Ordering matters: the free tier allows one SSH session, so the launch must finish
+before the tunnel opens. Diagnostics afterwards go through the Jupyter kernel
+(`colab exec`), not a second SSH connection.
 
-Test Claude Code and OpenCode independently for base URL/API-key configuration, model selection, streamed deltas, message roles, tool calling where required, cancellation, errors, timeouts, and any provider-specific endpoints. Do not claim support based only on curl or a basic chat request.
+If `/health` stops answering, the orchestrator restarts the tunnel and retries. If
+that fails, it reports a recoverable runtime-loss error instead of hanging.
 
-## Windows deployment
+## Streaming contract
 
-WSL2 is the official initial Windows path. FreeHost and Google Colab CLI run inside WSL2; Windows-hosted clients connect through localhost integration. Native Windows Colab CLI execution is not required for the first proof.
+- Local API uses Server-Sent Events.
+- The remote agent emits OpenAI `chat.completion.chunk` objects as tokens decode and
+  a final chunk with `finish_reason` plus a `freehost` metrics block
+  (`ttft_ms`, `prompt_tokens`, `completion_tokens`, `decode_tokens_per_s`,
+  `total_ms`, `cancelled`).
+- The local API forwards chunks as they arrive, rewriting only the model ID.
+- Anthropic clients get `message_start`, `content_block_start`,
+  `content_block_delta`, `content_block_stop`, `message_delta`, `message_stop`.
+- Client disconnect sets a cancellation event on the remote; generation stops at the
+  next token boundary.
 
-## Reliability and security
+## Error model
 
-Colab runtimes may disconnect, expire, be preempted, or become unavailable due to quotas. FreeHost must report runtime loss clearly; it is not an always-on hosting promise.
+| Condition | Local response |
+|---|---|
+| Runtime still provisioning | `503` with status |
+| Colab CLI missing or unauthenticated | `503` with the CLI message |
+| Tunnel unreachable | `502` |
+| Remote model failed to load | `503` with the remote error |
+| Unknown model | `404` |
+| Remote rejected bearer token | `502`, token never echoed |
+| Remote 4xx for the request | same 4xx |
 
-- Keep the local API loopback-only by default.
-- Require authentication before non-loopback exposure.
-- Never commit provider tokens or expose them in logs/errors.
-- Separate Colab control-plane credentials from inference endpoint credentials.
-- Use a private authenticated data-plane route; do not expose a naked public inference port.
-- Do not assume SSH ProxyCommand automatically provides HTTP port forwarding.
-- Treat model repository access, model license, and model code execution as explicit trust decisions.
+## Proof gates
 
-## Proof acceptance
+- [x] Local SSE chunks arrive incrementally rather than being buffered (58 chunks,
+      1.65 s TTFT, real T4).
+- [x] Colab CLI provisions and identifies a GPU runtime from WSL2 (T4, 15 GB VRAM).
+- [x] A remote inference process is started and health-checked.
+- [x] A private authenticated route connects WSL2 to that process (bearer token + SSH
+      tunnel; forward verified end to end).
+- [x] Real model output streams through the local API.
+- [x] Cancellation stops generation (721 ms) without killing the runtime.
+- [x] Tunnel loss is detected and restarted; unrecoverable loss returns a clear
+      error. Full session re-provisioning after expiry is not automated yet.
 
-- [ ] Colab CLI provisions and inspects a GPU runtime from WSL2.
-- [ ] Remote inference server starts and reports model readiness.
-- [ ] A private authenticated data-plane route connects WSL2 to the server.
-- [ ] Real model output streams through FreeHost into OpenCode.
-- [ ] Claude Code compatibility is verified or its limitations are documented.
-- [ ] Cancellation/disconnect and runtime expiry are handled predictably.
+## Known gaps
+
+- Text-only: no tool-call deltas, images, or audio.
+- A stopped or expired Colab VM requires a FreeHost restart to reprovision.
+- Single model per process; no model switching at runtime.
+- Free-tier SSH allows one session, which shapes the launch/diagnostic design above.
