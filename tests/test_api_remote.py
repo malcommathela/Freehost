@@ -3,7 +3,7 @@ from typing import Any, AsyncIterator
 
 from fastapi.testclient import TestClient
 
-from freehost.api import create_app
+from freehost.api import create_app, estimate_tokens
 from freehost.config import Settings
 from freehost.errors import RuntimeUnavailable
 
@@ -221,6 +221,119 @@ def test_count_tokens_includes_tools_and_tool_results():
     ).json()["input_tokens"]
     assert with_tools > plain
     assert with_result > plain
+
+
+def budget_client(context_tokens):
+    settings = Settings(
+        runtime="colab",
+        model="remote/model",
+        model_id="freehost-test",
+        context_tokens=context_tokens,
+        output_tokens=10,
+    )
+    return TestClient(create_app(settings, runtime=FakeRuntime()))
+
+
+def test_context_budget_exact_fit_passes_and_one_over_rejects():
+    messages = [{"role": "user", "content": "hi"}]
+    estimate = estimate_tokens(messages)
+    ok = budget_client(estimate + 10).post(
+        "/v1/chat/completions",
+        json={"model": "freehost-test", "messages": messages, "max_tokens": 10},
+    )
+    assert ok.status_code == 200
+    over = budget_client(estimate + 9).post(
+        "/v1/chat/completions",
+        json={"model": "freehost-test", "messages": messages, "max_tokens": 10},
+    )
+    assert over.status_code == 400
+    assert "context budget" in over.json()["detail"]
+
+
+def test_context_budget_includes_tool_schemas():
+    messages = [{"role": "user", "content": "hi"}]
+    estimate = estimate_tokens(messages)
+    client = budget_client(estimate + 10)
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "freehost-test",
+            "messages": messages,
+            "max_tokens": 10,
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "big", "description": "x" * 400},
+                }
+            ],
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_context_budget_rejects_oversized_anthropic_request():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "x" * 40000}],
+        },
+    )
+    assert response.status_code == 400
+    assert "context budget" in response.json()["detail"]
+
+
+def test_context_budget_includes_anthropic_tool_results():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 64,
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "c1",
+                            "content": "y" * 40000,
+                        }
+                    ],
+                },
+            ],
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_oversized_output_budget_is_capped_not_rejected():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-test",
+            "max_tokens": 999999,
+            "messages": [{"role": "user", "content": "hi"}],
+        },
+    )
+    assert response.status_code == 200
+
+
+def test_zero_output_budget_rejected():
+    client = client_for(FakeRuntime())
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "freehost-test",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 0,
+        },
+    )
+    assert response.status_code == 400
 
 
 def test_image_content_is_rejected_not_dropped():
