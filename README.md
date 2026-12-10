@@ -93,15 +93,21 @@ Then install FreeHost:
 
 ```bash
 python -m venv ~/.venvs/freehost
-~/.venvs/freehost/bin/python -m pip install -e ".[dev]"
+source ~/.venvs/freehost/bin/activate
+python -m pip install -e ".[dev]"
 ```
+
+Keep that virtual environment active for the commands below, so `freehost`,
+`pytest`, and `python scripts/measure_stream.py` all resolve to the installed
+environment. If you prefer not to activate it, call the executables directly, for
+example `~/.venvs/freehost/bin/freehost serve`.
 
 ## Quick start
 
 ```bash
 export FREEHOST_RUNTIME=colab
 export FREEHOST_COLAB_BIN="$HOME/.local/bin/colab"
-~/.venvs/freehost/bin/freehost serve
+freehost serve
 ```
 
 Provisioning runs in the background so the API answers immediately:
@@ -268,6 +274,8 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_SSH_KEY` | `~/.ssh/id_ed25519` | Key used for the SSH proxy |
 | `FREEHOST_BOOT_TIMEOUT` | `300` | Seconds to wait for the model |
 | `FREEHOST_REQUEST_TIMEOUT` | `300` | Per-request streaming timeout |
+| `FREEHOST_CONTEXT_TOKENS` | `8192` | Input budget advertised to harnesses and enforced remotely |
+| `FREEHOST_OUTPUT_TOKENS` | `2048` | Max generated tokens per request |
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
 
@@ -346,7 +354,9 @@ Manual smoke test against a real GPU:
 
 - Never commit Google credentials, Hugging Face tokens, API keys, or runtime
   secrets. `.env`, tokens, and keys are gitignored.
-- Bind to `127.0.0.1` by default and warn on anything else.
+- Bind to `127.0.0.1` by default and refuse any non-loopback bind address: the
+  unauthenticated local API must never be reachable from the network. Put an
+  authenticated proxy in front of it if you need remote access.
 - Keep control-plane OAuth separate from the inference bearer token.
 - Do not log prompts, completions, or credentials.
 - No public tunnel. The remote agent listens on loopback and requires a bearer

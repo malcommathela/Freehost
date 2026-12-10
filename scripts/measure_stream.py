@@ -11,6 +11,39 @@ import time
 import httpx
 
 
+class StreamError(Exception):
+    pass
+
+
+def consume(lines):
+    chunks: list[float] = []
+    pieces: list[str] = []
+    metrics = None
+    finish_reason = None
+    for line in lines:
+        if not line.startswith("data: "):
+            continue
+        data = line[6:]
+        if data == "[DONE]":
+            break
+        event = json.loads(data)
+        error = event.get("error")
+        if error:
+            if isinstance(error, dict):
+                error = error.get("message") or "stream failed"
+            raise StreamError(str(error))
+        choice = (event.get("choices") or [{}])[0]
+        text = (choice.get("delta") or {}).get("content")
+        if text:
+            chunks.append(time.perf_counter())
+            pieces.append(text)
+        if choice.get("finish_reason"):
+            finish_reason = choice["finish_reason"]
+        if event.get("freehost"):
+            metrics = event["freehost"]
+    return chunks, pieces, finish_reason, metrics
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:8787")
@@ -40,22 +73,13 @@ def main() -> int:
             if response.status_code != 200:
                 print(response.read().decode("utf-8", errors="replace"))
                 return 1
-            for line in response.iter_lines():
-                if not line.startswith("data: "):
-                    continue
-                data = line[6:]
-                if data == "[DONE]":
-                    break
-                event = json.loads(data)
-                choice = (event.get("choices") or [{}])[0]
-                text = (choice.get("delta") or {}).get("content")
-                if text:
-                    chunks.append(time.perf_counter())
-                    pieces.append(text)
-                if choice.get("finish_reason"):
-                    finish_reason = choice["finish_reason"]
-                if event.get("freehost"):
-                    metrics = event["freehost"]
+            try:
+                chunks, pieces, finish_reason, metrics = consume(
+                    response.iter_lines()
+                )
+            except StreamError as exc:
+                print(f"stream error: {exc}", file=sys.stderr)
+                return 1
 
     finished = time.perf_counter()
     text = "".join(pieces)
