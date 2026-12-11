@@ -483,7 +483,7 @@ def _dir_bytes(path: Path) -> int:
 
 def _referenced_files(root: Path) -> set[Path]:
     referenced: set[Path] = set()
-    for link in root.glob("models--*/snapshots/*/*"):
+    for link in root.glob("models--*/snapshots/**/*"):
         if link.is_symlink():
             referenced.add(link.resolve())
     return referenced
@@ -605,14 +605,13 @@ def prune_cache(
     candidates.sort(key=lambda item: (item[0], item[1].name))
     deleted: list[str] = []
     before_total = total
-    for _, entry, size in candidates:
+    for _, entry, _size in candidates:
         if budget is not None and total <= budget:
             break
         shutil.rmtree(entry)
         deleted.append(_repo_from_dirname(entry.name))
-        total -= size
-    if deleted:
         _prune_unreferenced_cas(root)
+        total = int(cache_usage(root)["cache_bytes"] or 0)
     after = cache_usage(root)
     freed = max(before_total - int(after["cache_bytes"] or 0), 0)
     return {

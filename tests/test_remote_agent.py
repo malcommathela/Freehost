@@ -614,6 +614,50 @@ def test_ensure_snapshot_rejects_oversized_artifact_before_pruning(monkeypatch, 
     assert other.exists()
 
 
+def _link_weight_to_cas(tmp_path, repo, cas):
+    snapshot = make_snapshot(tmp_path, repo, weight_bytes=10)
+    weight = snapshot / "model.safetensors"
+    weight.unlink()
+    weight.symlink_to(cas)
+    return snapshot
+
+
+def test_prune_remeasures_after_shared_cas_and_keeps_referenced_cas(tmp_path):
+    import os
+    import time
+
+    cas = tmp_path / "blobs" / "aa" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"x" * 1000)
+    active = _link_weight_to_cas(tmp_path, "org/active", cas)
+    old = _link_weight_to_cas(tmp_path, "org/old", cas)
+    make_snapshot(tmp_path, "org/newer", weight_bytes=500)
+    for repo, stamp in (("org/old", time.time() - 100), ("org/newer", time.time() - 10)):
+        path = tmp_path / remote_agent.repo_cache_dirname(repo)
+        os.utime(path, (stamp, stamp))
+    remote_agent.mark_cache_owned(tmp_path)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=1100)
+    assert result["deleted"] == ["org/old", "org/newer"]
+    assert cas.exists()
+    assert active.exists()
+    assert not old.exists()
+
+
+def test_prune_keeps_cas_referenced_by_nested_snapshot_file(tmp_path):
+    cas = tmp_path / "blobs" / "bb" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"y" * 777)
+    active = make_snapshot(tmp_path, "org/active", weight_bytes=10)
+    assets = active / "assets"
+    assets.mkdir()
+    (assets / "tokenizer.bin").symlink_to(cas)
+    make_snapshot(tmp_path, "org/other", weight_bytes=10)
+    remote_agent.mark_cache_owned(tmp_path)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=0)
+    assert result["deleted"] == ["org/other"]
+    assert cas.exists()
+
+
 def test_ensure_snapshot_counts_only_missing_bytes_when_resuming(monkeypatch, tmp_path):
     repo_dir = tmp_path / remote_agent.repo_cache_dirname("org/active")
     blobs = repo_dir / "blobs"
@@ -621,6 +665,14 @@ def test_ensure_snapshot_counts_only_missing_bytes_when_resuming(monkeypatch, tm
     (blobs / "partialblob").write_bytes(b"x" * 90)
     monkeypatch.setattr(remote_agent, "cache_root", lambda: tmp_path)
     monkeypatch.setattr(remote_agent, "CACHE_MAX_BYTES", 150)
+    real_usage = remote_agent.cache_usage
+
+    def fake_usage(root=None):
+        usage = real_usage(root)
+        usage["disk_free_bytes"] = 10**12
+        return usage
+
+    monkeypatch.setattr(remote_agent, "cache_usage", fake_usage)
 
     def fake_download(repo, revision):
         return make_snapshot(tmp_path, repo, revision=revision, weight_bytes=100)

@@ -20,7 +20,8 @@ def main() -> int:
     cli = ColabCLI("colab")
     print("version:", cli.require_installed())
     print("auth:", cli.auth_state())
-    if cli.session(SESSION) is None:
+    created = cli.session(SESSION) is None
+    if created:
         proc = subprocess.run(
             ["colab", "new", "-s", SESSION],
             capture_output=True,
@@ -54,11 +55,13 @@ def main() -> int:
         print(f"wrote {here / 'cpu-probe-results.json'}")
         return 0
     finally:
-        if not args.keep_session:
+        if args.keep_session:
+            print("session kept (--keep-session)")
+        elif not created:
+            print("pre-existing session left running (not created by this invocation)")
+        else:
             stopped = cli.stop(SESSION)
             print(f"session cleanup: stopped={stopped}")
-        else:
-            print("session kept (--keep-session)")
 
 
 if __name__ == "__main__":

@@ -134,8 +134,28 @@ def test_cache_prune_command_parses_remote_result(monkeypatch, capsys):
     assert "org/active" in out
     assert "prune_cache" in FakeCacheColab.seen_code
     assert "active_repo=remote_agent.MODEL" in FakeCacheColab.seen_code
+    assert f"max_bytes={Settings().cache_max_bytes}" in FakeCacheColab.seen_code
     assert "settings.model" not in FakeCacheColab.seen_code
     assert "org/active" not in FakeCacheColab.seen_code
+
+
+def test_cache_prune_refusal_returns_nonzero(monkeypatch, capsys):
+    class RefusingColab:
+        def __init__(self, binary):
+            pass
+
+        def exec_python(self, session, code, timeout=120.0):
+            class Result:
+                stdout = (
+                    'FREEHOST_CACHE_JSON={"deleted": [], "error": "refusing to prune '
+                    'unverified cache root", "protected_repo": "org/active"}'
+                )
+
+            return Result()
+
+    monkeypatch.setattr(main, "ColabCLI", RefusingColab)
+    assert main.run_cache(Settings(model="org/active"), "prune") == 1
+    assert "refused" in capsys.readouterr().out
 
 
 def test_ensure_api_key_creates_private_reused_file(monkeypatch, tmp_path):

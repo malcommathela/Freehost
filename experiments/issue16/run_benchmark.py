@@ -18,7 +18,7 @@ def fetch_checkpoint(cli, session: str, here: Path) -> None:
         "from pathlib import Path\n"
         f"path = Path({str(Path(REMOTE_DIR) / 'results.json')!r})\n"
         "if path.exists():\n"
-        "    print('FREEHOST_CHECKPOINT_JSON=' + path.read_text())\n"
+        "    print('FREEHOST_CHECKPOINT_JSON=' + json.dumps(json.loads(path.read_text())))\n"
     )
     try:
         result = cli.exec_python(session, code, timeout=120.0)
@@ -27,7 +27,12 @@ def fetch_checkpoint(cli, session: str, here: Path) -> None:
     for line in (result.stdout or "").splitlines():
         if line.startswith("FREEHOST_CHECKPOINT_JSON="):
             payload = line[len("FREEHOST_CHECKPOINT_JSON="):]
-            (here / "results.json").write_text(payload + "\n", encoding="utf-8")
+            try:
+                parsed = json.loads(payload)
+            except ValueError:
+                print("remote checkpoint was not valid JSON; not overwriting local results")
+                return
+            (here / "results.json").write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
             print(f"retrieved remote checkpoint to {here / 'results.json'}")
             return
 
@@ -88,11 +93,13 @@ def main() -> int:
         print(f"wrote {here / 'results.json'}")
         return 0
     finally:
-        if not args.keep_session:
+        if args.keep_session:
+            print("session kept (--keep-session)")
+        elif session.reused:
+            print("pre-existing session left running (not created by this invocation)")
+        else:
             stopped = cli.stop(args.session)
             print(f"session cleanup: stopped={stopped}")
-        else:
-            print("session kept (--keep-session)")
 
 
 if __name__ == "__main__":

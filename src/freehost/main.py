@@ -375,12 +375,12 @@ def run_cache(settings: Settings, action: str) -> int:
     if action == "prune":
         body = (
             "result = remote_agent.prune_cache(active_repo=remote_agent.MODEL, "
-            "max_bytes=remote_agent.CACHE_MAX_BYTES)"
+            f"max_bytes={settings.cache_max_bytes!r})"
         )
     else:
         body = (
             "result = remote_agent.cache_usage()\n"
-            "result['cache_max_bytes'] = remote_agent.CACHE_MAX_BYTES\n"
+            f"result['cache_max_bytes'] = {settings.cache_max_bytes!r}\n"
             "result['active_repo'] = remote_agent.MODEL"
         )
     code = _CACHE_SCRIPT.format(action=body)
@@ -403,7 +403,7 @@ def run_cache(settings: Settings, action: str) -> int:
     if action == "prune":
         if payload.get("error"):
             print(f"Prune refused: {payload['error']}")
-            return 0
+            return 1
         deleted = ", ".join(payload.get("deleted") or []) or "none"
         print(
             f"Pruned inactive models: {deleted}; freed {human_bytes(payload.get('freed_bytes'))}; "

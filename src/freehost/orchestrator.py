@@ -200,7 +200,8 @@ class ColabOrchestrator:
             '        revision = ""\n'
             'snap = repo_dir / "snapshots" / revision if revision else repo_dir / "snapshots" / "missing"\n'
             "ok = snap.is_dir() and (snap / 'config.json').is_file()\n"
-            "ok = ok and bool(list(snap.glob('*.safetensors')) or list(snap.glob('*.bin')))\n"
+            "weights = list(snap.glob('*.safetensors')) + list(snap.glob('*.bin'))\n"
+            "ok = ok and bool(weights) and all(p.stat().st_size > 0 for p in weights)\n"
             "ok = ok and ((snap / 'tokenizer_config.json').exists() or (snap / 'tokenizer.json').exists())\n"
             "index = snap / 'model.safetensors.index.json'\n"
             "if ok and index.is_file():\n"
