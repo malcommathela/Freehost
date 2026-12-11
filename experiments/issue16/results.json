@@ -1,0 +1,21 @@
+{
+  "issue": 20,
+  "status": "blocked",
+  "blocker": "Colab backend HTTP 503 while allocating T4 on every attempt (8 attempts); L4 rejected as not entitled for this account. No session was allocated; no measurements were taken and none are claimed.",
+  "live_attempts": {
+    "date": "2026-12-11",
+    "colab_cli_version": "0.8.1",
+    "authenticated": true,
+    "t4_allocation_attempts": 8,
+    "t4_result": "HTTP 503 allocating T4",
+    "l4_result": "rejected: account not entitled to L4",
+    "sessions_after": "none active"
+  },
+  "planned_configs": [
+    {"label": "qwen2.5-1.5b-fp16", "repo": "Qwen/Qwen2.5-1.5B-Instruct", "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306", "quantization": "fp16"},
+    {"label": "qwen2.5-3b-fp16", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "fp16"},
+    {"label": "qwen2.5-3b-bnb4", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "bnb-4bit"}
+  ],
+  "measurements": null,
+  "catalogue_action": "no quantized profile added until live validation passes (see REPORT.md)"
+}

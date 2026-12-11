@@ -286,6 +286,11 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_REQUEST_TIMEOUT` | `300` | Per-request streaming timeout |
 | `FREEHOST_CONTEXT_TOKENS` | `32768` | Total token budget (input + output) advertised to harnesses and enforced locally and remotely; over-budget requests are rejected, not truncated |
 | `FREEHOST_OUTPUT_TOKENS` | `2048` | Max generated tokens per request |
+| `FREEHOST_CACHE_MAX_BYTES` | `21474836480` (20 GiB) | Remote model cache budget, enforced before download: free disk, reserve, and cache room (after pruning inactive models) must all fit the resolved artifact |
+| `FREEHOST_DISK_RESERVE_BYTES` | `2147483648` (2 GiB) | Disk that must stay free after a download for the OS, logs, and temp files |
+| `FREEHOST_QUANTIZATION` | `fp16` | `fp16`, `bnb-4bit`, or `bnb-8bit` (bitsandbytes). Quantized modes fail loudly when CUDA/bitsandbytes/compute capability is missing; they never fall back to fp16 |
+| `FREEHOST_MODEL_REVISION` | profile revision | Immutable Hugging Face commit SHA to resolve and download |
+| `FREEHOST_ALLOW_RESOURCE_OVERRIDE` | `0` | Set to `1` to bypass RAM/VRAM/disk shortfalls reported by preflight; the cache budget cap still applies |
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
 
@@ -297,12 +302,52 @@ rejected at startup. All profiles deploy at fp16 on the Colab GPU with a
 32768-token total budget and 2048 max output tokens, advertised per model
 through `/v1/models`.
 
-| `FREEHOST_MODEL_ID` | Hugging Face repo | License | VRAM used on T4 (measured) | Notes |
-|---|---|---|---|---|
-| `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct` | Apache-2.0 | ~3.2 GB | Default. Weak tool selection. |
-| `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | ~6.3 GB | Recommended for harness tool loops. |
-| `qwen3-4b-instruct-2507` | `Qwen/Qwen3-4B-Instruct-2507` | Apache-2.0 | ~7.8 GB | Tool-capable; needs explicit tool instruction (see compatibility doc). |
-| `qwen2.5-coder-3b-instruct` | `Qwen/Qwen2.5-Coder-3B-Instruct` | Apache-2.0 | ~6.2 GB | Code-specialised; tool-call format is unstable (see compatibility doc). |
+Each profile pins an immutable Hugging Face revision and carries explicit
+requirements (`freehost models` / `freehost doctor` print them): artifact
+bytes at that revision, minimum RAM, and minimum VRAM. VRAM values below are
+measured on the T4 (2026-12-09) with headroom; RAM values are estimates.
+Before any download, FreeHost preflights free disk (artifact + reserve),
+RAM, and free VRAM against these requirements and fails with the measured
+and required values when a resource is short. Custom `FREEHOST_MODEL`
+values have unknown requirements and are treated conservatively (remote
+metadata resolves the real artifact size before download; RAM/VRAM
+shortfalls need `FREEHOST_ALLOW_RESOURCE_OVERRIDE=1`).
+
+| `FREEHOST_MODEL_ID` | Hugging Face repo | License | Artifact bytes | VRAM used on T4 (measured) | Notes |
+|---|---|---|---|---|---|
+| `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct` | Apache-2.0 | 3,098,973,447 | ~3.2 GB | Default. Weak tool selection. |
+| `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | 6,183,464,935 | ~6.3 GB | Recommended for harness tool loops. |
+| `qwen3-4b-instruct-2507` | `Qwen/Qwen3-4B-Instruct-2507` | Apache-2.0 | 8,060,917,568 | ~7.8 GB | Tool-capable; needs explicit tool instruction (see compatibility doc). |
+| `qwen2.5-coder-3b-instruct` | `Qwen/Qwen2.5-Coder-3B-Instruct` | Apache-2.0 | 6,183,465,285 | ~6.2 GB | Code-specialised; tool-call format is unstable (see compatibility doc). |
+
+#### Model cache and cleanup
+
+Weights download only on the Colab VM, into `/content/freehost/hf`, resolved
+to an immutable revision first. FreeHost verifies the snapshot (config,
+tokenizer, non-empty weights, no incomplete blobs) and loads from the
+verified snapshot with `local_files_only=True`, so an interrupted download
+is retried/resumed rather than reported ready. `/health` reports the
+download/load `phase`, revision, artifact bytes, cache bytes, disk free,
+and whether the snapshot was a cache hit. The cache budget is enforced
+before download (inactive cached models are pruned oldest-first to fit);
+the active model is never pruned. Inspect or clean up with:
+
+```bash
+freehost cache status   # remote cache bytes, models, free disk
+freehost cache prune    # delete inactive cached models down to FREEHOST_CACHE_MAX_BYTES
+```
+
+#### Quantization
+
+`FREEHOST_QUANTIZATION=bnb-4bit` or `bnb-8bit` loads the same pinned
+artifact through bitsandbytes with `device_map="auto"` and no silent
+fallback: missing bitsandbytes, missing CUDA, or insufficient GPU compute
+capability (≥7.5 for 4-bit, ≥6.0 for 8-bit) fails the load with the reason.
+fp16 remains the default and the existing model IDs are unchanged. A
+quantized profile is only advertised in the catalogue above once it has
+passed real-hardware benchmarks; see
+[experiments/issue16/REPORT.md](experiments/issue16/REPORT.md) for the
+current validated/not-validated status.
 
 `microsoft/Phi-4-mini-instruct` was evaluated on the T4 (loads and streams,
 ~7.4 GB VRAM) but is **not** supported: its tool-call output format is
@@ -384,6 +429,10 @@ Manual smoke test against a real GPU:
   previous SSH client died, `colab ssh --force` clears the stale session.
 - **Colab sessions expire.** Recovery currently means restarting FreeHost; the
   tunnel is restarted automatically, but a stopped VM needs reprovisioning.
+- **The HF cache has no hard quota of its own.** FreeHost enforces the budget
+  before download using resolved artifact metadata and prunes inactive
+  FreeHost-owned model dirs oldest-first; a model larger than
+  `FREEHOST_CACHE_MAX_BYTES` is rejected rather than cached over budget.
 - **Colibri was evaluated and rejected for this proof.** It targets very large MoE
   models, requires roughly 22 GB of disk and a C/CUDA/Vulkan build, and is not a
   simple path for a 1.5B model on a T4. Transformers is the implemented engine.
