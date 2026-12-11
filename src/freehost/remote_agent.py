@@ -496,7 +496,9 @@ def cache_usage(root: Path | None = None) -> dict[str, Any]:
                 {"repo": _repo_from_dirname(entry.name), "bytes": size, "updated_at": updated}
             )
     free_bytes = None
-    probe = root if root.exists() else root.parent
+    probe = root
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
     try:
         free_bytes = shutil.disk_usage(probe).free
     except OSError:
@@ -511,6 +513,23 @@ def cache_usage(root: Path | None = None) -> dict[str, Any]:
     }
 
 
+OWNED_MARKER = ".freehost-owned"
+
+
+def _cache_owned(root: Path) -> bool:
+    if (root / OWNED_MARKER).exists():
+        return True
+    return root.resolve() == Path("/content/freehost/hf/hub").resolve()
+
+
+def mark_cache_owned(root: Path) -> None:
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / OWNED_MARKER).touch(exist_ok=True)
+    except OSError:
+        pass
+
+
 def prune_cache(
     root: Path | None = None,
     *,
@@ -519,6 +538,20 @@ def prune_cache(
 ) -> dict[str, Any]:
     root = (root or cache_root()).resolve()
     budget = CACHE_MAX_BYTES if max_bytes is None and root == cache_root() else max_bytes
+    if not _cache_owned(root):
+        usage = cache_usage(root)
+        return {
+            "deleted": [],
+            "freed_bytes": 0,
+            "cache_bytes": usage["cache_bytes"],
+            "cache_max_bytes": budget,
+            "disk_free_bytes": usage["disk_free_bytes"],
+            "protected_repo": active_repo,
+            "error": (
+                f"refusing to prune unverified cache root {root}: "
+                "FreeHost only prunes caches it manages (ownership marker missing)"
+            ),
+        }
     usage = cache_usage(root)
     total = int(usage["cache_bytes"])
     active_dir = repo_cache_dirname(active_repo)
@@ -571,14 +604,27 @@ def verify_snapshot(snapshot: Path, root: Path | None = None) -> list[str]:
             problems.append(f"weight file {weight.name} is unreadable")
     if not (snapshot / "tokenizer_config.json").exists() and not (snapshot / "tokenizer.json").exists():
         problems.append("no tokenizer files are present")
-    hub_root = root or cache_root()
+    index = snapshot / "model.safetensors.index.json"
+    if index.is_file():
+        try:
+            weight_map = json.loads(index.read_text(encoding="utf-8")).get("weight_map") or {}
+        except (OSError, ValueError, AttributeError):
+            problems.append("model.safetensors.index.json is unreadable")
+        else:
+            for shard in sorted(set(weight_map.values())):
+                if not (snapshot / shard).is_file():
+                    problems.append(f"shard {shard} referenced by the index is missing")
     blobs = snapshot.resolve().parent.parent / "blobs"
-    if blobs.is_dir() and list(blobs.glob("*.incomplete")):
-        problems.append("incomplete download blobs remain in the cache")
-    if hub_root != cache_root():
-        blobs = hub_root / repo_cache_dirname(MODEL) / "blobs"
-        if blobs.is_dir() and list(blobs.glob("*.incomplete")):
-            problems.append("incomplete download blobs remain in the cache")
+    if blobs.is_dir() and snapshot.is_dir():
+        targets = set()
+        for entry in snapshot.iterdir():
+            if entry.is_symlink():
+                targets.add(Path(os.readlink(entry)).name)
+        incomplete = {
+            path.name.removesuffix(".incomplete") for path in blobs.glob("*.incomplete")
+        }
+        if targets & incomplete:
+            problems.append("incomplete download blobs for this snapshot remain in the cache")
     return problems
 
 
@@ -590,6 +636,7 @@ def check_disk_budget(
     cache_max_bytes: int,
     reserve_bytes: int,
     already_cached: bool = False,
+    download_bytes: int | None = None,
 ) -> None:
     problems: list[str] = []
     if artifact_bytes is not None and artifact_bytes > cache_max_bytes:
@@ -606,9 +653,10 @@ def check_disk_budget(
     if free_bytes is None:
         problems.append("free disk space could not be measured")
     elif artifact_bytes is not None and not already_cached:
-        if free_bytes < artifact_bytes + reserve_bytes:
+        needed = download_bytes if download_bytes is not None else artifact_bytes
+        if free_bytes < needed + reserve_bytes:
             problems.append(
-                f"insufficient disk: {free_bytes} bytes free, need artifact {artifact_bytes} bytes "
+                f"insufficient disk: {free_bytes} bytes free, need {needed} download bytes "
                 f"plus reserve {reserve_bytes} bytes"
             )
     elif free_bytes < reserve_bytes:
@@ -668,26 +716,40 @@ def ensure_snapshot(
     cache_max = CACHE_MAX_BYTES if root == cache_root() else max(
         int(usage["cache_bytes"] or 0) + (artifact_bytes or 0), artifact_bytes or 0
     )
+    repo_dir = root / repo_cache_dirname(repo)
+    existing_repo_bytes = _dir_bytes(repo_dir) if repo_dir.is_dir() else 0
+    missing_bytes = (
+        max(artifact_bytes - existing_repo_bytes, 0) if artifact_bytes is not None else None
+    )
     if not already_cached:
         check_disk_budget(
             free_bytes=usage["disk_free_bytes"],
             artifact_bytes=artifact_bytes,
             cache_bytes=None,
-            cache_max_bytes=max(cache_max, artifact_bytes or 0),
+            cache_max_bytes=cache_max,
             reserve_bytes=DISK_RESERVE_BYTES,
+            download_bytes=missing_bytes,
         )
-        if artifact_bytes is not None and (usage["cache_bytes"] or 0) + artifact_bytes > cache_max:
-            prune_cache(root, active_repo=repo, max_bytes=cache_max - artifact_bytes)
+        other_bytes = int(usage["cache_bytes"] or 0) - existing_repo_bytes
+        if artifact_bytes is not None and other_bytes + artifact_bytes > cache_max:
+            prune_cache(
+                root,
+                active_repo=repo,
+                max_bytes=cache_max - artifact_bytes + existing_repo_bytes,
+            )
             usage = cache_usage(root)
+            other_bytes = int(usage["cache_bytes"] or 0) - existing_repo_bytes
             check_disk_budget(
                 free_bytes=usage["disk_free_bytes"],
                 artifact_bytes=artifact_bytes,
-                cache_bytes=usage["cache_bytes"],
+                cache_bytes=other_bytes,
                 cache_max_bytes=cache_max,
                 reserve_bytes=DISK_RESERVE_BYTES,
+                download_bytes=missing_bytes,
             )
     if already_cached:
         return snapshot_dir, True
+    mark_cache_owned(root)
     last_error: Exception | None = None
     for _ in range(max(attempts, 1)):
         try:

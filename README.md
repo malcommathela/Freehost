@@ -290,7 +290,7 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_DISK_RESERVE_BYTES` | `2147483648` (2 GiB) | Disk that must stay free after a download for the OS, logs, and temp files |
 | `FREEHOST_QUANTIZATION` | `fp16` | `fp16`, `bnb-4bit`, or `bnb-8bit` (bitsandbytes). Quantized modes fail loudly when CUDA/bitsandbytes/compute capability is missing; they never fall back to fp16 |
 | `FREEHOST_MODEL_REVISION` | profile revision | Immutable Hugging Face commit SHA to resolve and download |
-| `FREEHOST_ALLOW_RESOURCE_OVERRIDE` | `0` | Set to `1` to bypass RAM/VRAM/disk shortfalls reported by preflight; the cache budget cap still applies |
+| `FREEHOST_ALLOW_RESOURCE_OVERRIDE` | `0` | Set to `1` to bypass local RAM/VRAM shortfalls and to allow custom models (unknown requirements) to start; the remote download disk/reserve gate and cache budget cap always apply |
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
 
@@ -309,9 +309,11 @@ measured on the T4 (2026-12-09) with headroom; RAM values are estimates.
 Before any download, FreeHost preflights free disk (artifact + reserve),
 RAM, and free VRAM against these requirements and fails with the measured
 and required values when a resource is short. Custom `FREEHOST_MODEL`
-values have unknown requirements and are treated conservatively (remote
-metadata resolves the real artifact size before download; RAM/VRAM
-shortfalls need `FREEHOST_ALLOW_RESOURCE_OVERRIDE=1`).
+values have unknown requirements and are treated conservatively: startup
+requires `FREEHOST_ALLOW_RESOURCE_OVERRIDE=1` unconditionally (even on a
+roomy VM), after which remote metadata preflight resolves the real
+artifact size before download. The remote disk/reserve and cache-budget
+gates are never bypassed by the override.
 
 | `FREEHOST_MODEL_ID` | Hugging Face repo | License | Artifact bytes | VRAM used on T4 (measured) | Notes |
 |---|---|---|---|---|---|

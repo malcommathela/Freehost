@@ -277,6 +277,77 @@ def test_preflight_failure_aborts_before_upload():
     assert LowDiskColab.uploads == []
 
 
+def _stub_tunnel_and_remote(monkeypatch):
+    import freehost.orchestrator as orch
+
+    class FakeTunnel:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def wait_for_port(self, timeout):
+            pass
+
+        def stop(self):
+            pass
+
+    class FakeRemote:
+        def __init__(self, **kwargs):
+            pass
+
+        async def close(self):
+            pass
+
+    async def ok_wait(self, remote, timeout):
+        return {"status": "ready"}
+
+    monkeypatch.setattr(orch, "SSHTunnel", FakeTunnel)
+    monkeypatch.setattr(orch, "RemoteInference", FakeRemote)
+    monkeypatch.setattr(ColabOrchestrator, "_wait_ready", ok_wait)
+
+
+def test_cached_snapshot_bypasses_cold_disk_requirement(monkeypatch):
+    _stub_tunnel_and_remote(monkeypatch)
+
+    class CachedColab(ReadyColab):
+        def hardware(self, name):
+            from freehost.colab import Hardware
+
+            return Hardware("Tesla T4", 15360, 0, 12 * 1024**3, 3 * 1024**3, "3.12")
+
+        def exec_python(self, session, code, timeout=120.0):
+            class Result:
+                stdout = "FREEHOST_CACHED=1"
+
+            return Result()
+
+    orchestrator = ColabOrchestrator(Settings(), colab=CachedColab())
+    deployment = asyncio.run(orchestrator.start())
+    assert deployment is not None
+
+
+def test_reused_session_releases_previous_agent_before_hardware(monkeypatch):
+    _stub_tunnel_and_remote(monkeypatch)
+    events = []
+
+    class OrderColab(ReadyColab):
+        def exec_shell(self, session, script, timeout=120.0):
+            events.append("release")
+            return self.Result()
+
+        def hardware(self, name):
+            events.append("hardware")
+            from freehost.colab import Hardware
+
+            return Hardware("Tesla T4", 15360, 0, 12 * 1024**3, 100 * 1024**3, "3.12")
+
+    orchestrator = ColabOrchestrator(Settings(), colab=OrderColab())
+    asyncio.run(orchestrator.start())
+    assert events.index("release") < events.index("hardware")
+
+
 def test_reused_cpu_session_fails_fast_with_down_instructions():
     class CpuColab(ReadyColab):
         uploads = []

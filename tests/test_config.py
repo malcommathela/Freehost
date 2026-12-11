@@ -162,6 +162,28 @@ def test_preflight_override_bypasses_resource_shortfalls_but_not_cache_cap():
     assert any(issue.startswith("cache:") for issue in preflight_issues(profile, **capped))
 
 
+def test_preflight_cached_snapshot_needs_only_reserve(monkeypatch):
+    from freehost.config import preflight_issues
+
+    profile = model_profile("qwen2.5-1.5b-instruct")
+    issues = preflight_issues(
+        profile,
+        disk_free_bytes=1000,
+        ram_bytes=profile.min_ram_bytes,
+        disk_reserve_bytes=1000,
+        artifact_cached=True,
+    )
+    assert issues == []
+    below = preflight_issues(
+        profile,
+        disk_free_bytes=999,
+        ram_bytes=profile.min_ram_bytes,
+        disk_reserve_bytes=1000,
+        artifact_cached=True,
+    )
+    assert any("reserve" in issue for issue in below)
+
+
 def test_custom_model_requirements_are_unknown_until_override(monkeypatch):
     from freehost.config import ModelProfile, preflight_issues, requirements_for
 

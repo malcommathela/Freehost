@@ -86,6 +86,8 @@ class ColabOrchestrator:
             session.name,
             "reused" if session.reused else "created",
         )
+        if session.reused:
+            await asyncio.to_thread(self._release_managed_agent, session.name)
         hardware = await asyncio.to_thread(self.colab.hardware, session.name)
         if hardware.gpu_name:
             self.log.info(
@@ -101,6 +103,9 @@ class ColabOrchestrator:
             self.log.warning("No GPU is visible on the Colab runtime; inference will be slow")
 
         requirements = requirements_for(self.settings)
+        artifact_cached = await asyncio.to_thread(
+            self._snapshot_cached, session.name, self.settings.model, requirements.revision
+        )
         issues = preflight_issues(
             requirements.profile,
             precision=requirements.precision,
@@ -112,6 +117,7 @@ class ColabOrchestrator:
             cache_max_bytes=self.settings.cache_max_bytes,
             require_gpu=requirements.precision != "fp16" or hardware.gpu_name is not None,
             override=self.settings.allow_resource_override,
+            artifact_cached=artifact_cached,
         )
         if issues:
             raise RuntimeUnavailable(
@@ -167,6 +173,50 @@ class ColabOrchestrator:
             token=self._token,
         )
         return self.deployment
+
+    def _release_managed_agent(self, session: str) -> None:
+        script = (
+            "if [ -f /content/freehost/agent.pid ]; then "
+            'kill "$(cat /content/freehost/agent.pid)" >/dev/null 2>&1 || true; '
+            "sleep 1; fi"
+        )
+        try:
+            self.colab.exec_shell(session, script, timeout=60.0)
+        except FreeHostError:
+            pass
+
+    def _snapshot_cached(self, session: str, repo: str, revision: str | None) -> bool:
+        code = (
+            "import json\n"
+            "from pathlib import Path\n"
+            f"repo = {repo!r}\n"
+            f"revision = {revision!r}\n"
+            'root = Path("/content/freehost/hf/hub")\n'
+            'repo_dir = root / ("models--" + repo.replace("/", "--"))\n'
+            "if not revision:\n"
+            "    try:\n"
+            '        revision = (repo_dir / "refs" / "main").read_text().strip()\n'
+            "    except OSError:\n"
+            '        revision = ""\n'
+            'snap = repo_dir / "snapshots" / revision if revision else repo_dir / "snapshots" / "missing"\n'
+            "ok = snap.is_dir() and (snap / 'config.json').is_file()\n"
+            "ok = ok and bool(list(snap.glob('*.safetensors')) or list(snap.glob('*.bin')))\n"
+            "ok = ok and ((snap / 'tokenizer_config.json').exists() or (snap / 'tokenizer.json').exists())\n"
+            "index = snap / 'model.safetensors.index.json'\n"
+            "if ok and index.is_file():\n"
+            "    try:\n"
+            "        shards = set(json.loads(index.read_text()).get('weight_map', {}).values())\n"
+            "    except Exception:\n"
+            "        ok = False\n"
+            "    else:\n"
+            "        ok = all((snap / shard).is_file() for shard in shards)\n"
+            'print("FREEHOST_CACHED=1" if ok else "FREEHOST_CACHED=0")\n'
+        )
+        try:
+            result = self.colab.exec_python(session, code, timeout=60.0)
+        except FreeHostError:
+            return False
+        return "FREEHOST_CACHED=1" in (getattr(result, "stdout", "") or "")
 
     def _upload(self, session: str, token: str) -> None:
         agent = Path(__file__).with_name(AGENT_NAME)

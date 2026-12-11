@@ -12,6 +12,26 @@ SESSION = "freehost-bench16"
 REMOTE_DIR = "/content/freehost-bench16"
 
 
+def fetch_checkpoint(cli, session: str, here: Path) -> None:
+    code = (
+        "import json\n"
+        "from pathlib import Path\n"
+        f"path = Path({str(Path(REMOTE_DIR) / 'results.json')!r})\n"
+        "if path.exists():\n"
+        "    print('FREEHOST_CHECKPOINT_JSON=' + path.read_text())\n"
+    )
+    try:
+        result = cli.exec_python(session, code, timeout=120.0)
+    except Exception:
+        return
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("FREEHOST_CHECKPOINT_JSON="):
+            payload = line[len("FREEHOST_CHECKPOINT_JSON="):]
+            (here / "results.json").write_text(payload + "\n", encoding="utf-8")
+            print(f"retrieved remote checkpoint to {here / 'results.json'}")
+            return
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep-session", action="store_true")
@@ -37,7 +57,11 @@ def main() -> int:
         cli.upload(args.session, str(here.parent.parent / "src" / "freehost" / "remote_agent.py"), f"{REMOTE_DIR}/remote_agent.py")
         code = (here / "benchmark_remote.py").read_text(encoding="utf-8")
         cli.upload(args.session, str(here / "benchmark_remote.py"), f"{REMOTE_DIR}/benchmark_remote.py")
-        result = cli.exec_python(args.session, code, timeout=2400.0)
+        try:
+            result = cli.exec_python(args.session, code, timeout=7800.0)
+        except Exception:
+            fetch_checkpoint(cli, args.session, here)
+            raise
         payload = None
         for line in (result.stdout or "").splitlines():
             if line.startswith("FREEHOST_BENCH_JSON="):

@@ -270,11 +270,6 @@ def choose_model(requested: str | None) -> str:
 
 def run_setup(args, settings: Settings) -> int:
     print("FreeHost setup")
-    checks = collect_checks(settings)
-    print_checks(checks)
-    if any(level == "FAIL" for level, _ in checks):
-        print("Fix the FAIL items above, then re-run `freehost setup`. Nothing was changed.")
-        return 1
     model_id = choose_model(args.model)
     profile = model_profile(model_id)
     assert profile is not None
@@ -285,6 +280,11 @@ def run_setup(args, settings: Settings) -> int:
         context_tokens=profile.context_tokens,
         output_tokens=profile.output_tokens,
     )
+    checks = collect_checks(chosen)
+    print_checks(checks)
+    if any(level == "FAIL" for level, _ in checks):
+        print("Fix the FAIL items above, then re-run `freehost setup`. Nothing was changed.")
+        return 1
     api_key = ensure_api_key()
     print(f"Selected model: {model_id} ({profile.hf_id})")
     print(f"Local API key ready at {api_key_path()} (value not shown)")
@@ -323,11 +323,11 @@ def model_requirement_checks(settings: Settings) -> list[tuple[str, str]]:
     if not requirements.known:
         level = "OK" if settings.allow_resource_override else "WARN"
         detail = (
-            "custom model requirements are unknown; remote metadata preflight will run "
-            "before download (FREEHOST_ALLOW_RESOURCE_OVERRIDE=1 set)"
+            "custom model requirements are unknown; FREEHOST_ALLOW_RESOURCE_OVERRIDE=1 is set, "
+            "so startup proceeds and remote metadata preflight runs before download"
             if settings.allow_resource_override
-            else "custom model requirements are unknown; remote metadata preflight will run "
-            "before download, or set FREEHOST_ALLOW_RESOURCE_OVERRIDE=1"
+            else "custom model requirements are unknown; startup requires "
+            "FREEHOST_ALLOW_RESOURCE_OVERRIDE=1 (remote metadata preflight then runs before download)"
         )
         return [(level, detail)]
     checks: list[tuple[str, str]] = [
@@ -374,14 +374,14 @@ print("FREEHOST_CACHE_JSON=" + json.dumps(result))
 def run_cache(settings: Settings, action: str) -> int:
     if action == "prune":
         body = (
-            f"result = remote_agent.prune_cache(active_repo={settings.model!r}, "
-            f"max_bytes={settings.cache_max_bytes!r})"
+            "result = remote_agent.prune_cache(active_repo=remote_agent.MODEL, "
+            "max_bytes=remote_agent.CACHE_MAX_BYTES)"
         )
     else:
         body = (
             "result = remote_agent.cache_usage()\n"
-            f"result['cache_max_bytes'] = {settings.cache_max_bytes!r}\n"
-            f"result['active_repo'] = {settings.model!r}"
+            "result['cache_max_bytes'] = remote_agent.CACHE_MAX_BYTES\n"
+            "result['active_repo'] = remote_agent.MODEL"
         )
     code = _CACHE_SCRIPT.format(action=body)
     try:
@@ -401,6 +401,9 @@ def run_cache(settings: Settings, action: str) -> int:
     if payload is None:
         raise SystemExit("remote cache command returned no result; check the Colab session")
     if action == "prune":
+        if payload.get("error"):
+            print(f"Prune refused: {payload['error']}")
+            return 0
         deleted = ", ".join(payload.get("deleted") or []) or "none"
         print(
             f"Pruned inactive models: {deleted}; freed {human_bytes(payload.get('freed_bytes'))}; "

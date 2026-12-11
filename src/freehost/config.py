@@ -149,6 +149,7 @@ def preflight_issues(
     cache_used_bytes: int | None = None,
     require_gpu: bool = False,
     override: bool = False,
+    artifact_cached: bool = False,
 ) -> list[str]:
     precision = precision or profile.precision
     if precision not in QUANTIZATIONS:
@@ -172,13 +173,20 @@ def preflight_issues(
     if artifact is not None:
         if disk_free_bytes is None:
             issues.append("disk: free disk could not be measured")
+        elif artifact_cached:
+            if disk_free_bytes < disk_reserve_bytes:
+                issues.append(
+                    f"disk: {disk_free_bytes} bytes free is below the {disk_reserve_bytes} byte "
+                    "reserve (complete snapshot already cached; no download needed)"
+                )
         elif disk_free_bytes < artifact + disk_reserve_bytes:
             issues.append(
                 f"disk: {disk_free_bytes} bytes free, need artifact {artifact} bytes "
                 f"plus reserve {disk_reserve_bytes} bytes"
             )
         if (
-            cache_max_bytes is not None
+            not artifact_cached
+            and cache_max_bytes is not None
             and cache_used_bytes is not None
             and cache_used_bytes + artifact > cache_max_bytes
         ):

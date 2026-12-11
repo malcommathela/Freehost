@@ -133,7 +133,9 @@ def test_cache_prune_command_parses_remote_result(monkeypatch, capsys):
     assert "org/old" in out
     assert "org/active" in out
     assert "prune_cache" in FakeCacheColab.seen_code
-    assert "active_repo='org/active'" in FakeCacheColab.seen_code.replace('"', "'") or "org/active" in FakeCacheColab.seen_code
+    assert "active_repo=remote_agent.MODEL" in FakeCacheColab.seen_code
+    assert "settings.model" not in FakeCacheColab.seen_code
+    assert "org/active" not in FakeCacheColab.seen_code
 
 
 def test_ensure_api_key_creates_private_reused_file(monkeypatch, tmp_path):
@@ -249,6 +251,31 @@ def test_configure_claude_merges_env_and_preserves_settings(tmp_path):
     assert data["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8787"
     assert data["env"]["ANTHROPIC_AUTH_TOKEN"] == "secret-key-value"
     assert data["env"]["ANTHROPIC_MODEL"] == "qwen2.5-coder-3b-instruct"
+
+
+def test_setup_checks_selected_model_not_env_model(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen3-4b-instruct-2507")
+    monkeypatch.setenv("FREEHOST_CACHE_MAX_BYTES", str(7 * 1024**3))
+    settings = doctor_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(main, "ColabCLI", FakeColabOk)
+    oc_dir = tmp_path / "oc2"
+    cl_dir = tmp_path / "cl2"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "freehost", "setup",
+            "--model", "qwen2.5-coder-3b-instruct",
+            "--no-opencode", "--no-claude",
+            "--opencode-config-dir", str(oc_dir),
+            "--claude-config-dir", str(cl_dir),
+        ],
+    )
+    with pytest.raises(SystemExit) as raised:
+        main.run()
+    assert raised.value.code == 0
+    out = capsys.readouterr().out
+    assert "smaller than" not in out
+    assert "qwen2.5-coder-3b-instruct" in out
 
 
 def test_setup_writes_configs_without_printing_key(monkeypatch, tmp_path, capsys):

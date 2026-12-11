@@ -168,23 +168,24 @@ main()
 """
 
 
-def incomplete_count():
+def incomplete_count(hf_home):
     total = 0
-    for path in HF_HOME.rglob("*.incomplete"):
+    for path in Path(hf_home).rglob("*.incomplete"):
         total += 1
         _ = path
     return total
 
 
 def interrupt_probe():
-    HF_HOME.mkdir(parents=True, exist_ok=True)
+    probe_home = BENCH_DIR / "hf-probe"
+    probe_home.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    env["HF_HOME"] = str(HF_HOME)
+    env["HF_HOME"] = str(probe_home)
     env["PYTHONUNBUFFERED"] = "1"
     code = (
         "from huggingface_hub import snapshot_download;"
         f"snapshot_download('Qwen/Qwen2.5-1.5B-Instruct', "
-        f"revision='989aa7980e4cf806f80c7fef2b1adb7bc71aa306', cache_dir='{HF_HOME}/hub')"
+        f"revision='989aa7980e4cf806f80c7fef2b1adb7bc71aa306', cache_dir='{probe_home}/hub')"
     )
     proc = subprocess.Popen(
         [sys.executable, "-c", code], env=env,
@@ -193,14 +194,19 @@ def interrupt_probe():
     time.sleep(4)
     proc.kill()
     proc.wait(timeout=30)
-    return {"interrupted_after_s": 4, "incomplete_files_after_kill": incomplete_count()}
+    return {
+        "interrupted_after_s": 4,
+        "incomplete_files_after_kill": incomplete_count(probe_home),
+        "probe_cache_isolated": True,
+    }
 
 
 def run_child(config):
+    config_home = BENCH_DIR / f"hf-{config['label']}"
     env = dict(os.environ)
     env.update(
         {
-            "HF_HOME": str(HF_HOME),
+            "HF_HOME": str(config_home),
             "FREEHOST_MODEL": config["repo"],
             "FREEHOST_QUANTIZATION": config["quantization"],
             "FREEHOST_MODEL_REVISION": config["revision"],
@@ -211,13 +217,23 @@ def run_child(config):
         }
     )
     started = time.perf_counter()
-    proc = subprocess.run(
-        [sys.executable, "-c", CHILD_CODE],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=1200,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", CHILD_CODE],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=1200,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "label": config["label"],
+            "config": config,
+            "child_wall_s": round(time.perf_counter() - started, 3),
+            "returncode": None,
+            "state": {"status": "timeout"},
+            "error_tail": "child exceeded 1200s limit",
+        }
     elapsed = round(time.perf_counter() - started, 3)
     payload = None
     for line in proc.stdout.splitlines():
