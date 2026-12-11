@@ -46,6 +46,8 @@ def test_bootstrap_sources_env_and_restarts_agent():
     assert "agent.pid" in _BOOTSTRAP
     assert "nohup python3 remote_agent.py" in _BOOTSTRAP
     assert "127.0.0.1" not in _BOOTSTRAP
+    assert "bitsandbytes" in _BOOTSTRAP
+    assert "FREEHOST_QUANTIZATION" in _BOOTSTRAP
 
 
 class FailingOrchestrator:

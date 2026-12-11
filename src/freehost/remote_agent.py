@@ -705,6 +705,79 @@ def ensure_snapshot(
     )
 
 
+def quantization_spec(precision: str, dtype_name: str = "float16") -> dict[str, Any]:
+    if precision == "bnb-4bit":
+        return {
+            "load_in_4bit": True,
+            "bnb_4bit_compute_dtype": dtype_name,
+            "bnb_4bit_quant_type": "nf4",
+            "bnb_4bit_use_double_quant": True,
+            "device_map": "auto",
+        }
+    if precision == "bnb-8bit":
+        return {"load_in_8bit": True, "device_map": "auto"}
+    return {"dtype": dtype_name}
+
+
+def build_load_kwargs(precision: str, dtype: Any, config_cls: Any = None) -> dict[str, Any]:
+    if precision == "fp16":
+        return {"dtype": dtype, "low_cpu_mem_usage": True}
+    if precision == "bnb-4bit":
+        spec = quantization_spec(precision, getattr(dtype, "__name__", str(dtype)))
+        config_kwargs = {
+            key: value
+            for key, value in spec.items()
+            if key not in {"device_map"}
+        }
+        if config_cls is not None:
+            config_kwargs["bnb_4bit_compute_dtype"] = dtype
+            return {
+                "quantization_config": config_cls(**config_kwargs),
+                "device_map": "auto",
+                "low_cpu_mem_usage": True,
+            }
+        return {**config_kwargs, "device_map": "auto", "low_cpu_mem_usage": True}
+    if precision == "bnb-8bit":
+        if config_cls is not None:
+            return {
+                "quantization_config": config_cls(load_in_8bit=True),
+                "device_map": "auto",
+                "low_cpu_mem_usage": True,
+            }
+        return {"load_in_8bit": True, "device_map": "auto", "low_cpu_mem_usage": True}
+    raise ValueError(f"unsupported quantization '{precision}'")
+
+
+def validate_quantization(
+    precision: str,
+    *,
+    cuda_available: bool,
+    compute_capability: float | None,
+    has_bitsandbytes: bool,
+) -> None:
+    if precision == "fp16":
+        return
+    if precision not in {"bnb-4bit", "bnb-8bit"}:
+        raise ValueError(
+            f"unsupported quantization '{precision}'; supported: fp16, bnb-4bit, bnb-8bit"
+        )
+    if not has_bitsandbytes:
+        raise ValueError(
+            f"quantization {precision} requires bitsandbytes, which is not installed; "
+            "refusing to fall back to fp16"
+        )
+    if not cuda_available:
+        raise ValueError(
+            f"quantization {precision} requires CUDA; refusing to fall back to CPU or fp16"
+        )
+    minimum = 7.5 if precision == "bnb-4bit" else 6.0
+    if compute_capability is None or compute_capability < minimum:
+        raise ValueError(
+            f"quantization {precision} requires GPU compute capability >= {minimum}, "
+            f"detected {compute_capability}; refusing to fall back to fp16"
+        )
+
+
 def check_resource_env(torch: Any, device: str) -> None:
     problems: list[str] = []
     min_ram = _int_env_or_none("FREEHOST_MIN_RAM_BYTES")
@@ -753,6 +826,18 @@ def load_model() -> None:
             device = "cpu"
             dtype = torch.float32
 
+        import importlib.util
+
+        capability = None
+        if device == "cuda":
+            major, minor = torch.cuda.get_device_capability(0)
+            capability = major + minor / 10.0
+        validate_quantization(
+            QUANTIZATION,
+            cuda_available=device == "cuda",
+            compute_capability=capability,
+            has_bitsandbytes=importlib.util.find_spec("bitsandbytes") is not None,
+        )
         if not ALLOW_RESOURCE_OVERRIDE:
             check_resource_env(torch, device)
         STATE["phase"] = "resolving"
@@ -785,18 +870,22 @@ def load_model() -> None:
             str(snapshot), local_files_only=True
         )
         tokenizer.truncation_side = "left"
+        if QUANTIZATION == "fp16":
+            load_kwargs: dict[str, Any] = build_load_kwargs(QUANTIZATION, dtype)
+        else:
+            from transformers import BitsAndBytesConfig
+
+            load_kwargs = build_load_kwargs(QUANTIZATION, dtype, BitsAndBytesConfig)
+        load_kwargs["local_files_only"] = True
         try:
-            model = AutoModelForCausalLM.from_pretrained(
-                str(snapshot), dtype=dtype, low_cpu_mem_usage=True, local_files_only=True
-            )
+            model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
         except TypeError:
-            model = AutoModelForCausalLM.from_pretrained(
-                str(snapshot),
-                torch_dtype=dtype,
-                low_cpu_mem_usage=True,
-                local_files_only=True,
-            )
-        model.to(device)
+            if "dtype" not in load_kwargs:
+                raise
+            load_kwargs["torch_dtype"] = load_kwargs.pop("dtype")
+            model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
+        if QUANTIZATION == "fp16":
+            model.to(device)
         model.eval()
         _MODEL = model
         _TOKENIZER = tokenizer

@@ -37,6 +37,11 @@ fi
 set -a
 . /content/freehost/env
 set +a
+case "$FREEHOST_QUANTIZATION" in
+  bnb-*)
+    python3 -c 'import bitsandbytes' >/dev/null 2>&1 || python3 -m pip install -q --no-input bitsandbytes
+    ;;
+esac
 nohup python3 remote_agent.py >> /content/freehost/server.log 2>&1 &
 echo $! > /content/freehost/agent.pid
 echo FREEHOST_PID=$!

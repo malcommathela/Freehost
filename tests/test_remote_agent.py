@@ -494,6 +494,45 @@ def test_check_resource_env_rejects_insufficient_ram_and_vram(monkeypatch):
     remote_agent.check_resource_env(FakeTorch, "cuda")
 
 
+def test_quantization_validation_rejects_without_silent_fallback():
+    import pytest
+
+    validate = remote_agent.validate_quantization
+    validate("fp16", cuda_available=False, compute_capability=None, has_bitsandbytes=False)
+    validate("bnb-4bit", cuda_available=True, compute_capability=7.5, has_bitsandbytes=True)
+    validate("bnb-8bit", cuda_available=True, compute_capability=6.0, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="requires bitsandbytes"):
+        validate("bnb-4bit", cuda_available=True, compute_capability=7.5, has_bitsandbytes=False)
+    with pytest.raises(ValueError, match="requires CUDA"):
+        validate("bnb-8bit", cuda_available=False, compute_capability=None, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="compute capability >= 7.5"):
+        validate("bnb-4bit", cuda_available=True, compute_capability=6.1, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="unsupported quantization"):
+        validate("gguf", cuda_available=True, compute_capability=9.0, has_bitsandbytes=True)
+
+
+def test_build_load_kwargs_quantized_uses_device_map_without_dtype():
+    captured = {}
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    kwargs = remote_agent.build_load_kwargs("bnb-4bit", "float16-dtype", FakeConfig)
+    assert kwargs["device_map"] == "auto"
+    assert "dtype" not in kwargs and "torch_dtype" not in kwargs
+    assert captured["load_in_4bit"] is True
+    assert captured["bnb_4bit_quant_type"] == "nf4"
+    assert captured["bnb_4bit_use_double_quant"] is True
+
+    kwargs8 = remote_agent.build_load_kwargs("bnb-8bit", "float16-dtype", FakeConfig)
+    assert kwargs8["device_map"] == "auto"
+    assert "dtype" not in kwargs8
+
+    fp16 = remote_agent.build_load_kwargs("fp16", "float16-dtype")
+    assert fp16 == {"dtype": "float16-dtype", "low_cpu_mem_usage": True}
+
+
 def test_cache_endpoints_require_token_and_prune_protects_active(monkeypatch, tmp_path):
     make_snapshot(tmp_path, remote_agent.MODEL, weight_bytes=10)
     other = make_snapshot(tmp_path, "org/other", weight_bytes=10)

@@ -89,6 +89,16 @@ def test_cache_defaults_are_bounded_and_validated(monkeypatch):
         Settings(cache_max_bytes=0)
 
 
+def test_quantization_env_is_explicit_and_validated(monkeypatch):
+    monkeypatch.setenv("FREEHOST_QUANTIZATION", "bnb-4bit")
+    assert Settings.from_env().quantization == "bnb-4bit"
+    monkeypatch.setenv("FREEHOST_QUANTIZATION", "none")
+    assert Settings.from_env().quantization is None
+    monkeypatch.setenv("FREEHOST_QUANTIZATION", "gguf")
+    with pytest.raises(ValueError, match="unsupported FREEHOST_QUANTIZATION"):
+        Settings.from_env()
+
+
 def test_profiles_are_isolated_and_complete():
     assert model_profile("qwen2.5-1.5b-instruct").hf_id == "Qwen/Qwen2.5-1.5B-Instruct"
     assert model_profile("does-not-exist") is None
