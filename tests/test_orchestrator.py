@@ -36,6 +36,8 @@ def test_upload_sends_agent_and_private_env_without_leaking_token():
     assert "FREEHOST_INFERENCE_TOKEN=super-secret-token" in env
     assert "FREEHOST_MODEL=Qwen/Qwen2.5-1.5B-Instruct" in env
     assert "super-secret-token" not in _BOOTSTRAP
+    assert f"FREEHOST_CACHE_MAX_BYTES={settings.cache_max_bytes}" in env
+    assert f"FREEHOST_DISK_RESERVE_BYTES={settings.disk_reserve_bytes}" in env
 
 
 def test_bootstrap_sources_env_and_restarts_agent():

@@ -84,6 +84,35 @@ class RemoteInference:
             f"remote health check failed with HTTP {response.status_code}"
         )
 
+    async def cache_status(self) -> dict[str, Any]:
+        try:
+            response = await self._client.get("/cache", headers=self._headers(), timeout=15.0)
+        except httpx.HTTPError as exc:
+            raise TunnelError(f"remote cache status is unreachable: {exc}") from exc
+        if response.status_code != 200:
+            raise RemoteInferenceError(
+                _error_message(response.status_code, response.text),
+                status_code=response.status_code,
+            )
+        return response.json()
+
+    async def prune_cache(self, max_bytes: int | None = None) -> dict[str, Any]:
+        try:
+            response = await self._client.post(
+                "/cache/prune",
+                headers=self._headers(),
+                json={"max_bytes": max_bytes},
+                timeout=120.0,
+            )
+        except httpx.HTTPError as exc:
+            raise TunnelError(f"remote cache prune is unreachable: {exc}") from exc
+        if response.status_code != 200:
+            raise RemoteInferenceError(
+                _error_message(response.status_code, response.text),
+                status_code=response.status_code,
+            )
+        return response.json()
+
     async def list_models(self) -> list[dict[str, Any]]:
         response = await self._client.get(
             "/v1/models", headers=self._headers(), timeout=15.0

@@ -16,12 +16,15 @@ import asyncio
 import hmac
 import json
 import os
+from pathlib import Path
 import queue
+import re
+import shutil
 import sys
 import threading
 import time
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -32,6 +35,15 @@ import uvicorn
 MODEL = os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
 TOKEN = os.getenv("FREEHOST_INFERENCE_TOKEN", "")
 ENGINE = "transformers"
+QUANTIZATION = os.getenv("FREEHOST_QUANTIZATION", "fp16").strip().lower() or "fp16"
+MODEL_REVISION = os.getenv("FREEHOST_MODEL_REVISION", "") or None
+CACHE_MAX_BYTES = int(os.getenv("FREEHOST_CACHE_MAX_BYTES", str(20 * 1024**3)))
+DISK_RESERVE_BYTES = int(os.getenv("FREEHOST_DISK_RESERVE_BYTES", str(2 * 1024**3)))
+ALLOW_RESOURCE_OVERRIDE = os.getenv("FREEHOST_ALLOW_RESOURCE_OVERRIDE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "32768"))
 MAX_OUTPUT_TOKENS = int(os.getenv("FREEHOST_MAX_OUTPUT_TOKENS", "2048"))
 DEFAULT_MAX_NEW_TOKENS = 512
@@ -50,6 +62,16 @@ STATE: dict[str, Any] = {
     "python": sys.version.split()[0],
     "error": None,
     "last": None,
+    "phase": "resolving",
+    "quantization": QUANTIZATION,
+    "revision": MODEL_REVISION,
+    "artifact_bytes": None,
+    "artifact_bytes_source": None,
+    "cache_bytes": None,
+    "cache_max_bytes": CACHE_MAX_BYTES,
+    "disk_free_bytes": None,
+    "download_s": None,
+    "cache_hit": None,
 }
 _MODEL: Any = None
 _TOKENIZER: Any = None
@@ -414,6 +436,275 @@ def authorize(request: Request) -> None:
         )
 
 
+def _int_env_or_none(name: str) -> int | None:
+    raw = os.getenv(name)
+    if raw is None or raw == "":
+        return None
+    value = int(raw)
+    return value or None
+
+
+def redact(text: str) -> str:
+    text = re.sub(r"(?i)(bearer\s+)\S+", r"\1<redacted>", text)
+    text = re.sub(r"(?i)(token|api[-_]?key|authorization|password)=([^&\s]+)", r"\1=<redacted>", text)
+    text = re.sub(r"(?i)(token|api[-_]?key|password)\"?\s*[:=]\s*\"[^\"]*\"", r'\1="<redacted>"', text)
+    return text.strip()
+
+
+def cache_root() -> Path:
+    override = os.getenv("HF_HUB_CACHE")
+    if override:
+        return Path(override)
+    return Path(os.getenv("HF_HOME", "/content/freehost/hf")) / "hub"
+
+
+def repo_cache_dirname(repo: str) -> str:
+    return "models--" + repo.replace("/", "--")
+
+
+def _dir_bytes(path: Path) -> int:
+    total = 0
+    for entry in path.rglob("*"):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            total += entry.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _repo_from_dirname(name: str) -> str:
+    return name.removeprefix("models--").replace("--", "/", 1)
+
+
+def cache_usage(root: Path | None = None) -> dict[str, Any]:
+    root = root or cache_root()
+    models: list[dict[str, Any]] = []
+    total = 0
+    if root.is_dir():
+        for entry in sorted(root.iterdir(), key=lambda p: p.name):
+            if not entry.is_dir() or not entry.name.startswith("models--"):
+                continue
+            size = _dir_bytes(entry)
+            total += size
+            try:
+                updated = entry.stat().st_mtime
+            except OSError:
+                updated = None
+            models.append(
+                {"repo": _repo_from_dirname(entry.name), "bytes": size, "updated_at": updated}
+            )
+    free_bytes = None
+    probe = root if root.exists() else root.parent
+    try:
+        free_bytes = shutil.disk_usage(probe).free
+    except OSError:
+        pass
+    return {
+        "cache_root": str(root),
+        "cache_bytes": total,
+        "cache_max_bytes": CACHE_MAX_BYTES if root == cache_root() else None,
+        "disk_free_bytes": free_bytes,
+        "disk_reserve_bytes": DISK_RESERVE_BYTES,
+        "models": models,
+    }
+
+
+def prune_cache(
+    root: Path | None = None,
+    *,
+    active_repo: str = MODEL,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    root = (root or cache_root()).resolve()
+    budget = CACHE_MAX_BYTES if max_bytes is None and root == cache_root() else max_bytes
+    usage = cache_usage(root)
+    total = int(usage["cache_bytes"])
+    active_dir = repo_cache_dirname(active_repo)
+    candidates: list[tuple[float, Path, int]] = []
+    if root.is_dir():
+        for entry in root.iterdir():
+            if not entry.is_dir() or not entry.name.startswith("models--"):
+                continue
+            if entry.name == active_dir:
+                continue
+            if entry.resolve().parent != root:
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((mtime, entry, _dir_bytes(entry)))
+    candidates.sort(key=lambda item: (item[0], item[1].name))
+    deleted: list[str] = []
+    freed = 0
+    for _, entry, size in candidates:
+        if budget is not None and total <= budget:
+            break
+        shutil.rmtree(entry)
+        deleted.append(_repo_from_dirname(entry.name))
+        freed += size
+        total -= size
+    after = cache_usage(root)
+    return {
+        "deleted": deleted,
+        "freed_bytes": freed,
+        "cache_bytes": after["cache_bytes"],
+        "cache_max_bytes": budget,
+        "disk_free_bytes": after["disk_free_bytes"],
+        "protected_repo": active_repo,
+    }
+
+
+def verify_snapshot(snapshot: Path, root: Path | None = None) -> list[str]:
+    problems: list[str] = []
+    if not (snapshot / "config.json").is_file():
+        problems.append("config.json is missing")
+    if not list(snapshot.glob("*.safetensors")) and not list(snapshot.glob("*.bin")):
+        problems.append("no weight file (.safetensors/.bin) is present")
+    for weight in list(snapshot.glob("*.safetensors")) + list(snapshot.glob("*.bin")):
+        try:
+            if weight.stat().st_size == 0:
+                problems.append(f"weight file {weight.name} is empty")
+        except OSError:
+            problems.append(f"weight file {weight.name} is unreadable")
+    if not (snapshot / "tokenizer_config.json").exists() and not (snapshot / "tokenizer.json").exists():
+        problems.append("no tokenizer files are present")
+    hub_root = root or cache_root()
+    blobs = snapshot.resolve().parent.parent / "blobs"
+    if blobs.is_dir() and list(blobs.glob("*.incomplete")):
+        problems.append("incomplete download blobs remain in the cache")
+    if hub_root != cache_root():
+        blobs = hub_root / repo_cache_dirname(MODEL) / "blobs"
+        if blobs.is_dir() and list(blobs.glob("*.incomplete")):
+            problems.append("incomplete download blobs remain in the cache")
+    return problems
+
+
+def check_disk_budget(
+    *,
+    free_bytes: int | None,
+    artifact_bytes: int | None,
+    cache_bytes: int | None,
+    cache_max_bytes: int,
+    reserve_bytes: int,
+    already_cached: bool = False,
+) -> None:
+    problems: list[str] = []
+    if artifact_bytes is not None and artifact_bytes > cache_max_bytes:
+        problems.append(
+            f"cache budget exceeded: model artifact {artifact_bytes} bytes exceeds "
+            f"FREEHOST_CACHE_MAX_BYTES {cache_max_bytes}; raise FREEHOST_CACHE_MAX_BYTES"
+        )
+    if not already_cached and artifact_bytes is not None and cache_bytes is not None:
+        if cache_bytes + artifact_bytes > cache_max_bytes:
+            problems.append(
+                f"cache budget exceeded: cached {cache_bytes} bytes + artifact {artifact_bytes} bytes "
+                f"would exceed FREEHOST_CACHE_MAX_BYTES {cache_max_bytes}; prune inactive models"
+            )
+    if free_bytes is None:
+        problems.append("free disk space could not be measured")
+    elif artifact_bytes is not None and not already_cached:
+        if free_bytes < artifact_bytes + reserve_bytes:
+            problems.append(
+                f"insufficient disk: {free_bytes} bytes free, need artifact {artifact_bytes} bytes "
+                f"plus reserve {reserve_bytes} bytes"
+            )
+    elif free_bytes < reserve_bytes:
+        problems.append(
+            f"insufficient disk: {free_bytes} bytes free is below the {reserve_bytes} byte reserve"
+        )
+    if problems:
+        raise ValueError("; ".join(problems))
+
+
+def resolve_model_metadata(
+    repo: str,
+    revision: str | None = None,
+    *,
+    api: Any = None,
+) -> tuple[str, int | None]:
+    if api is None:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+    info = api.model_info(repo, revision=revision, files_metadata=True)
+    sha = getattr(info, "sha", None)
+    if not sha:
+        raise ValueError(f"could not resolve an immutable revision for {repo}")
+    total = 0
+    known = False
+    for sibling in getattr(info, "siblings", None) or []:
+        size = getattr(sibling, "size", None)
+        if isinstance(size, int):
+            total += size
+            known = True
+    return sha, total if known else None
+
+
+def _snapshot_download(repo: str, revision: str) -> Path:
+    from huggingface_hub import snapshot_download
+
+    return Path(
+        snapshot_download(repo_id=repo, revision=revision, cache_dir=str(cache_root()))
+    )
+
+
+def ensure_snapshot(
+    repo: str,
+    revision: str,
+    artifact_bytes: int | None,
+    *,
+    root: Path | None = None,
+    download: Callable[[str, str], Path] | None = None,
+    attempts: int = 2,
+) -> tuple[Path, bool]:
+    root = root or cache_root()
+    download = download or _snapshot_download
+    usage = cache_usage(root)
+    snapshot_dir = root / repo_cache_dirname(repo) / "snapshots" / revision
+    already_cached = snapshot_dir.is_dir() and not verify_snapshot(snapshot_dir, root)
+    cache_max = CACHE_MAX_BYTES if root == cache_root() else max(
+        int(usage["cache_bytes"] or 0) + (artifact_bytes or 0), artifact_bytes or 0
+    )
+    if not already_cached:
+        check_disk_budget(
+            free_bytes=usage["disk_free_bytes"],
+            artifact_bytes=artifact_bytes,
+            cache_bytes=None,
+            cache_max_bytes=max(cache_max, artifact_bytes or 0),
+            reserve_bytes=DISK_RESERVE_BYTES,
+        )
+        if artifact_bytes is not None and (usage["cache_bytes"] or 0) + artifact_bytes > cache_max:
+            prune_cache(root, active_repo=repo, max_bytes=cache_max - artifact_bytes)
+            usage = cache_usage(root)
+            check_disk_budget(
+                free_bytes=usage["disk_free_bytes"],
+                artifact_bytes=artifact_bytes,
+                cache_bytes=usage["cache_bytes"],
+                cache_max_bytes=cache_max,
+                reserve_bytes=DISK_RESERVE_BYTES,
+            )
+    if already_cached:
+        return snapshot_dir, True
+    last_error: Exception | None = None
+    for _ in range(max(attempts, 1)):
+        try:
+            snapshot = Path(download(repo, revision))
+        except Exception as exc:
+            last_error = exc
+            continue
+        problems = verify_snapshot(snapshot, root)
+        if not problems:
+            return snapshot, already_cached
+        last_error = ValueError(f"snapshot for {repo}@{revision} is incomplete: {'; '.join(problems)}")
+    raise RuntimeError(
+        f"model download failed or snapshot is incomplete for {repo}@{revision}: "
+        f"{redact(str(last_error))[:400]}"
+    )
+
+
 def load_model() -> None:
     global _MODEL, _TOKENIZER
     with _LOAD_LOCK:
@@ -432,15 +723,46 @@ def load_model() -> None:
             device = "cpu"
             dtype = torch.float32
 
-        tokenizer = AutoTokenizer.from_pretrained(MODEL)
+        STATE["phase"] = "resolving"
+        revision, artifact_bytes = resolve_model_metadata(MODEL, MODEL_REVISION)
+        expected = _int_env_or_none("FREEHOST_EXPECTED_ARTIFACT_BYTES")
+        if artifact_bytes is None:
+            artifact_bytes = expected
+            artifact_source = "profile-estimate" if expected is not None else None
+        else:
+            artifact_source = "huggingface-metadata"
+        STATE.update(
+            revision=revision,
+            artifact_bytes=artifact_bytes,
+            artifact_bytes_source=artifact_source,
+            phase="downloading",
+        )
+        download_started = time.perf_counter()
+        snapshot, cache_hit = ensure_snapshot(MODEL, revision, artifact_bytes)
+        STATE.update(
+            download_s=round(time.perf_counter() - download_started, 2),
+            cache_hit=cache_hit,
+            phase="loading",
+        )
+        usage = cache_usage()
+        STATE.update(
+            cache_bytes=usage["cache_bytes"],
+            disk_free_bytes=usage["disk_free_bytes"],
+        )
+        tokenizer = AutoTokenizer.from_pretrained(
+            str(snapshot), local_files_only=True
+        )
         tokenizer.truncation_side = "left"
         try:
             model = AutoModelForCausalLM.from_pretrained(
-                MODEL, dtype=dtype, low_cpu_mem_usage=True
+                str(snapshot), dtype=dtype, low_cpu_mem_usage=True, local_files_only=True
             )
         except TypeError:
             model = AutoModelForCausalLM.from_pretrained(
-                MODEL, torch_dtype=dtype, low_cpu_mem_usage=True
+                str(snapshot),
+                torch_dtype=dtype,
+                low_cpu_mem_usage=True,
+                local_files_only=True,
             )
         model.to(device)
         model.eval()
@@ -457,6 +779,7 @@ def load_model() -> None:
 
         STATE.update(
             status="ready",
+            phase="ready",
             loaded_at=time.time(),
             model_load_s=round(time.perf_counter() - started, 2),
             device=device,
@@ -468,7 +791,8 @@ def load_model() -> None:
     except Exception as exc:
         STATE.update(
             status="error",
-            error=f"{type(exc).__name__}: {exc}"[:500],
+            phase="error",
+            error=redact(f"{type(exc).__name__}: {exc}")[:500],
             model_load_s=round(time.perf_counter() - started, 2),
         )
 
@@ -652,6 +976,26 @@ def models() -> dict[str, Any]:
 @app.get("/stats", dependencies=[Depends(api_key_dependency)])
 def stats() -> dict[str, Any]:
     return {"model": MODEL, "engine": ENGINE, "last": STATE["last"]}
+
+
+@app.get("/cache", dependencies=[Depends(api_key_dependency)])
+def cache_status() -> dict[str, Any]:
+    usage = cache_usage()
+    usage["active_repo"] = MODEL
+    usage["phase"] = STATE["phase"]
+    usage["revision"] = STATE["revision"]
+    return usage
+
+
+class PruneRequest(BaseModel):
+    max_bytes: int | None = None
+
+
+@app.post("/cache/prune", dependencies=[Depends(api_key_dependency)])
+def cache_prune(body: PruneRequest) -> dict[str, Any]:
+    if body.max_bytes is not None and body.max_bytes < 0:
+        raise HTTPException(status_code=400, detail="max_bytes must not be negative")
+    return prune_cache(active_repo=MODEL, max_bytes=body.max_bytes)
 
 
 def _completion_payload(

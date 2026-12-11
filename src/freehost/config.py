@@ -33,6 +33,46 @@ def freehost_config_dir() -> Path:
     return Path.home() / ".config" / "freehost"
 
 
+DEFAULT_CACHE_MAX_BYTES = 20 * 1024**3
+DEFAULT_DISK_RESERVE_BYTES = 2 * 1024**3
+QUANTIZATIONS = ("fp16", "bnb-4bit", "bnb-8bit")
+
+
+def normalize_quantization(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"", "none"}:
+        return None
+    if normalized == "fp16":
+        return "fp16"
+    if normalized in QUANTIZATIONS:
+        return normalized
+    raise ValueError(
+        f"unsupported FREEHOST_QUANTIZATION '{value}'; supported: {', '.join(QUANTIZATIONS)}"
+    )
+
+
+def parse_positive_int(value: str | None, default: int, name: str, *, allow_zero: bool = False) -> int:
+    if value is None:
+        return default
+    parsed = int(value)
+    if parsed < 0 or (parsed == 0 and not allow_zero):
+        raise ValueError(f"{name} must be positive, got {parsed}")
+    return parsed
+
+
+def human_bytes(value: int | None) -> str:
+    if value is None:
+        return "unknown"
+    size = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TiB"
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
@@ -50,6 +90,20 @@ class Settings:
     context_tokens: int = 32768
     output_tokens: int = 2048
     api_key: str = ""
+    cache_max_bytes: int = DEFAULT_CACHE_MAX_BYTES
+    disk_reserve_bytes: int = DEFAULT_DISK_RESERVE_BYTES
+    quantization: str | None = None
+    model_revision: str | None = None
+    allow_resource_override: bool = False
+
+    def __post_init__(self) -> None:
+        if self.cache_max_bytes <= 0:
+            raise ValueError("cache_max_bytes must be positive")
+        if self.disk_reserve_bytes < 0:
+            raise ValueError("disk_reserve_bytes must not be negative")
+        object.__setattr__(self, "quantization", normalize_quantization(self.quantization))
+        if self.model_revision is not None and not self.model_revision.strip():
+            raise ValueError("model_revision must not be blank")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -86,6 +140,19 @@ class Settings:
             context_tokens=int(os.getenv("FREEHOST_CONTEXT_TOKENS", default_context)),
             output_tokens=int(os.getenv("FREEHOST_OUTPUT_TOKENS", default_output)),
             api_key=os.getenv("FREEHOST_API_KEY", ""),
+            cache_max_bytes=parse_positive_int(
+                os.getenv("FREEHOST_CACHE_MAX_BYTES"), DEFAULT_CACHE_MAX_BYTES, "FREEHOST_CACHE_MAX_BYTES"
+            ),
+            disk_reserve_bytes=parse_positive_int(
+                os.getenv("FREEHOST_DISK_RESERVE_BYTES"),
+                DEFAULT_DISK_RESERVE_BYTES,
+                "FREEHOST_DISK_RESERVE_BYTES",
+                allow_zero=True,
+            ),
+            quantization=normalize_quantization(os.getenv("FREEHOST_QUANTIZATION")),
+            model_revision=os.getenv("FREEHOST_MODEL_REVISION") or None,
+            allow_resource_override=os.getenv("FREEHOST_ALLOW_RESOURCE_OVERRIDE", "").strip().lower()
+            in {"1", "true", "yes"},
         )
 
     def resolved_ssh_key(self) -> Path:

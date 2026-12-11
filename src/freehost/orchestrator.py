@@ -164,6 +164,9 @@ class ColabOrchestrator:
             "FREEHOST_MAX_OUTPUT_TOKENS": str(self.settings.output_tokens),
             "HF_HOME": f"{REMOTE_DIR}/hf",
             "PYTHONUNBUFFERED": "1",
+            "FREEHOST_CACHE_MAX_BYTES": str(self.settings.cache_max_bytes),
+            "FREEHOST_DISK_RESERVE_BYTES": str(self.settings.disk_reserve_bytes),
+            "FREEHOST_ALLOW_RESOURCE_OVERRIDE": "1" if self.settings.allow_resource_override else "0",
         }
         descriptor, path = tempfile.mkstemp(prefix="freehost-env-", suffix=".sh")
         try:

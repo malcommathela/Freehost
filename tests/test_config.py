@@ -7,6 +7,11 @@ ENV_KEYS = (
     "FREEHOST_MODEL_ID",
     "FREEHOST_CONTEXT_TOKENS",
     "FREEHOST_OUTPUT_TOKENS",
+    "FREEHOST_CACHE_MAX_BYTES",
+    "FREEHOST_DISK_RESERVE_BYTES",
+    "FREEHOST_QUANTIZATION",
+    "FREEHOST_MODEL_REVISION",
+    "FREEHOST_ALLOW_RESOURCE_OVERRIDE",
 )
 
 
@@ -66,6 +71,22 @@ def test_context_override_beats_profile(monkeypatch):
     settings = Settings.from_env()
     assert settings.model == "Qwen/Qwen3-4B-Instruct-2507"
     assert settings.context_tokens == 8192
+
+
+def test_cache_defaults_are_bounded_and_validated(monkeypatch):
+    settings = Settings.from_env()
+    assert settings.cache_max_bytes > 0
+    assert settings.disk_reserve_bytes > 0
+    monkeypatch.setenv("FREEHOST_CACHE_MAX_BYTES", "12345")
+    monkeypatch.setenv("FREEHOST_DISK_RESERVE_BYTES", "0")
+    settings = Settings.from_env()
+    assert settings.cache_max_bytes == 12345
+    assert settings.disk_reserve_bytes == 0
+    monkeypatch.setenv("FREEHOST_CACHE_MAX_BYTES", "0")
+    with pytest.raises(ValueError, match="must be positive"):
+        Settings.from_env()
+    with pytest.raises(ValueError, match="must be positive"):
+        Settings(cache_max_bytes=0)
 
 
 def test_profiles_are_isolated_and_complete():
