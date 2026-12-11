@@ -116,9 +116,10 @@ def test_all_profiles_carry_requirements_and_provenance():
         assert profile.min_vram_bytes and profile.min_vram_bytes > 0
         assert profile.license
         assert profile.resources_source
-        assert profile.precision == "fp16"
+        assert profile.precision in {"fp16", "bnb-4bit", "bnb-8bit"}
         assert profile.min_vram_bytes < 14 * 1024**3
         assert profile.min_ram_bytes < 12 * 1024**3
+    assert model_profile("qwen2.5-3b-instruct-bnb4").precision == "bnb-4bit"
 
 
 def test_preflight_exact_fit_passes_and_one_byte_under_fails():
@@ -203,6 +204,17 @@ def test_quantized_vram_estimate_is_smaller_than_fp16():
     profile = model_profile("qwen2.5-3b-instruct")
     assert precision_vram_bytes(profile, "bnb-4bit") < precision_vram_bytes(profile, "fp16")
     assert precision_vram_bytes(profile, "bnb-8bit") < precision_vram_bytes(profile, "fp16")
+
+
+def test_quantized_profile_resolves_its_precision(monkeypatch):
+    from freehost.config import requirements_for
+
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen2.5-3b-instruct-bnb4")
+    requirements = requirements_for(Settings.from_env())
+    assert requirements.known is True
+    assert requirements.precision == "bnb-4bit"
+    assert requirements.min_vram_bytes == 2_400_000_000
+    assert requirements.revision == "aa8e72537993ba99e69dfaafa59ed015b17504d1"
 
 
 def test_requirements_for_known_profile_uses_immutable_revision(monkeypatch):

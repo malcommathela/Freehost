@@ -1,35 +1,35 @@
 {
   "issue": 20,
-  "status": "blocked_gpu_t4_capacity",
-  "blocker": "Colab backend HTTP 503 while allocating T4 on every attempt (18 total across two rounds; G4/L4 not entitled). CPU sessions allocate immediately, so auth/backend are healthy. No GPU measurements were taken and none are claimed. A CPU-session probe of the #17 acquisition path was measured (cpu-probe-results.json).",
+  "status": "partial_t4_browser_smoke_measured_cli_allocation_still_blocked",
+  "blocker": "Colab CLI backend HTTP 503 while allocating T4 on every attempt (22+ total, including after disconnecting the browser session; G4/L4 not entitled). Web UI allocation works for this account: the account holder ran browser_smoke.py in a browser-connected T4 session, producing genuine T4 fp16-vs-bnb4 measurements (browser-smoke-results.json, single trial per config). Full CLI benchmark (>=3 trials, tool-use, through-API) still owed.",
   "live_attempts": {
-    "date_round_2": "2026-12-11",
-    "colab_cli_version": "0.8.1",
-    "authenticated": true,
-    "t4_allocation_attempts_total": 18,
-    "t4_result": "HTTP 503 allocating T4 (including default session name and 6 spaced retries)",
-    "g4_result": "rejected: account not entitled to G4 (L4 likewise in round 1)",
-    "cpu_result": "allocates immediately; used for cpu_cache_probe.py",
-    "sessions_after": "none active"
+    "t4_cli_allocation_attempts_total": 22,
+    "t4_result": "HTTP 503 allocating T4 via CLI in all rounds",
+    "browser_t4_result": "web UI connects to Tesla T4 (15 GB GPU RAM) successfully",
+    "sessions_after": "none active via CLI"
+  },
+  "browser_t4_smoke": {
+    "file": "browser-smoke-results.json",
+    "gpu": "Tesla T4",
+    "compute_capability": "7.5",
+    "versions": {"torch": "2.14.1+cu130", "transformers": "5.24.1", "huggingface_hub": "1.33.0", "bitsandbytes": "0.50.2", "cuda": "13.0"},
+    "fp16": {"download_s": 101.64, "load_s_incl_download": 139.45, "vram_peak_bytes": 6301054976, "peak_rss_bytes": 9756749824, "ttft_ms": 1103.4, "decode_tokens_per_s": 23.4, "check_def_add": true},
+    "bnb4": {"cache_hit": true, "load_s": 35.91, "vram_peak_bytes": 2107546624, "peak_rss_bytes": 7315382272, "ttft_ms": 964.7, "decode_tokens_per_s": 12.87, "check_def_add": true},
+    "trials_per_config": 1,
+    "still_owed": [">=3 comparable trials per config", "tool-use check for bnb4", "through-API (OpenAI/Anthropic) quantized run", "full cold/warm CLI benchmark"]
   },
   "cpu_probe": {
     "file": "cpu-probe-results.json",
     "device": "cpu-session (not a GPU measurement)",
-    "versions": {"python": "3.13.18", "torch": "2.14.1+cpu", "transformers": "5.24.1", "huggingface_hub": "1.33.0"},
-    "interrupted_download_incomplete_files": 1,
     "resolved_artifact_bytes": 3098973447,
     "cold_acquire_s": 23.321,
     "warm_acquire_s": 0.005,
-    "cache_bytes_after_fix": 3312161201,
-    "cpu_load_s": 19.1,
-    "cpu_generation": {"check_def_add": true, "ttft_ms": 4098.3, "decode_tokens_per_s": 2.28},
-    "bug_found_and_fixed": "hub 1.33 Xet CAS layout: symlink-skipping size accounting undercounted a 3 GB model as 13 MB; fixed with inode-deduplicated chain-following accounting and unreferenced-CAS cleanup on prune"
+    "cache_bytes_after_fix": 3312161201
   },
   "planned_gpu_configs": [
     {"label": "qwen2.5-1.5b-fp16", "repo": "Qwen/Qwen2.5-1.5B-Instruct", "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306", "quantization": "fp16"},
     {"label": "qwen2.5-3b-fp16", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "fp16"},
     {"label": "qwen2.5-3b-bnb4", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "bnb-4bit"}
   ],
-  "gpu_measurements": null,
-  "catalogue_action": "no quantized profile added until live GPU validation passes (see REPORT.md)"
+  "catalogue_action": "qwen2.5-3b-instruct-bnb4 added (selectable by ID, not a consumer default) based on single-trial browser T4 smoke; tool/API/3-trial evidence still pending"
 }

@@ -66,6 +66,17 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
             license="see repo LICENSE",
             resources_source="measured-vram-t4-2026-12-09; artifact=hf-tree@revision; ram=estimate",
         ),
+        ModelProfile(
+            "qwen2.5-3b-instruct-bnb4",
+            "Qwen/Qwen2.5-3B-Instruct",
+            revision="aa8e72537993ba99e69dfaafa59ed015b17504d1",
+            artifact_bytes=6_183_464_935,
+            min_ram_bytes=9 * _GIB,
+            min_vram_bytes=2_400_000_000,
+            precision="bnb-4bit",
+            license="see repo LICENSE",
+            resources_source="measured-t4-browser-2026-12-11 peak-vram=2107546624 peak-rss=7315382272 (single trial, experiments/issue16/browser-smoke-results.json); artifact=hf-tree@revision; bitsandbytes 0.50.2",
+        ),
     )
 }
 

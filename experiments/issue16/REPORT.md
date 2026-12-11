@@ -1,14 +1,17 @@
-# Issue #20 benchmark report — GPU gates BLOCKED on T4 allocation; CPU cache-acquisition probe measured
+# Issue #20 benchmark report — T4 smoke measured via browser session; full GPU gates still blocked on CLI allocation
 
 ## Summary
 
 Local implementation and automated tests for #17/#19/#18 are complete
-(158 tests). The GPU acceptance gates (#18 quantized validation on a real
-GPU, #20 T4 cold/warm/TTFT/tokens-per-sec measurements, and the
-through-the-API quantized run) remain **blocked on T4 allocation**. A
-second live round (2026-12-11) narrowed the blocker and produced real
-CPU-session measurements of the #17 acquisition path. No GPU numbers are
-claimed anywhere below.
+(161 tests). CLI T4 allocation remains blocked (HTTP 503 on every attempt,
+including after disconnecting the browser session), but the account holder
+ran `browser_smoke.py` inside a **browser-connected Colab T4 session** on
+2026-12-11, producing genuine T4 measurements for fp16 vs bnb-4bit
+(`browser-smoke-results.json`). That validates quantized load+generation
+and VRAM on a real T4 (single trial per config). Still owed: ≥3 trials per
+config, tool-use and through-the-API quantized runs, and the full
+cold/warm benchmark via CLI allocation. A CPU-session probe of the #17
+acquisition path was also measured (below).
 
 ## Live attempts
 
@@ -58,13 +61,41 @@ pruning now also deletes CAS files unreferenced by any remaining snapshot.
 Post-fix probe reports 3,312,161,201 bytes (above). New unit test:
 `test_cache_accounting_follows_blob_chains_to_shared_cas`.
 
-## Still blocked (GPU)
+## Measured on a real T4 via browser session (`browser-smoke-results.json`)
 
-- Cold/warm download + load timing on a T4, disk high-water mark on GPU
-  sessions, peak RAM/VRAM vs predicted, TTFT/decode throughput fp16 vs
-  bnb-4bit, and quantized validation (3 trials + tool-use through the
-  actual FreeHost API). The harness in `run_benchmark.py` is ready and
-  unchanged in method; re-run when T4 capacity returns:
+Run by the account holder in the Colab web UI (Tesla T4, compute
+capability 7.5, CUDA 13.0, torch 2.14.1+cu130, Transformers 5.24.1,
+huggingface_hub 1.33.0, bitsandbytes 0.50.2 for the 4-bit run) against
+`Qwen/Qwen2.5-3B-Instruct` at revision `aa8e7253…`, one generation trial
+per config (coding prompt, temperature 0, 12 completion tokens each):
+
+| Measurement | fp16 | bnb-4bit |
+|---|---|---|
+| Status / device | ready / cuda (Tesla T4) | ready / cuda (Tesla T4) |
+| Cache hit | false (cold) | true (same artifact reused) |
+| Download time | 101.64 s | 0.0 s |
+| Total load time (incl. download on cold) | 139.45 s | 35.91 s |
+| Artifact bytes (resolved) | 6,183,464,935 | 6,183,464,935 (unchanged — runtime quantization) |
+| Cache bytes after | 6,183,467,041 | 6,183,467,041 |
+| Peak VRAM | 6,301,054,976 B | 2,107,546,624 B (~3× less) |
+| Peak RSS | 9,756,749,824 B | 7,315,382,272 B |
+| TTFT | 1103.4 ms | 964.7 ms |
+| Decode throughput | 23.4 tok/s | 12.87 tok/s (slower — dequant overhead; tiny 12-token sample, treat as indicative) |
+| Generation check | `def add` correct | `def add` correct |
+
+Consequence: `qwen2.5-3b-instruct-bnb4` added to the catalogue
+(selectable by ID, **not** a consumer/setup default) with min VRAM
+2,400,000,000 B and min RAM 9 GiB from these peaks. Remaining gaps for
+that profile: ≥3 comparable trials, tool-use check, and an end-to-end run
+through the local OpenAI/Anthropic API.
+
+## Still blocked (GPU, CLI allocation)
+
+- Full cold/warm benchmark (all configs, ≥3 trials, disk high-water,
+  peak-vs-predicted across profiles) via `run_benchmark.py` — CLI T4
+  allocation returns HTTP 503 for this account (22+ attempts, including
+  after disconnecting the browser session; web UI allocation works).
+  Re-run when CLI capacity returns:
 
 ```bash
 ~/.venvs/freehost/bin/python experiments/issue16/run_benchmark.py
@@ -72,9 +103,10 @@ Post-fix probe reports 3,312,161,201 bytes (above). New unit test:
 
 ## Consequences for the catalogue
 
-- No quantized profile is added to the supported catalogue: the
-  bitsandbytes path is implemented and unit-tested but not GPU-validated,
-  so per #18/#20 it must not be advertised as supported.
-- Profile RAM/VRAM numbers remain the previously measured T4 VRAM values
-  (2026-12-09, README) plus estimates, tagged in `resources_source`;
-  the CPU probe does not re-measure GPU requirements.
+- `qwen2.5-3b-instruct-bnb4` is added based on the browser T4 smoke
+  above (load + generation + measured peaks, single trial). It is not a
+  consumer/setup default, and docs state plainly that tool-use/API
+  revalidation and ≥3-trial evidence are still pending.
+- Other profiles' RAM/VRAM numbers remain the previously measured T4
+  VRAM values (2026-12-09, README) plus estimates, tagged in
+  `resources_source`; neither probe re-measures them.
