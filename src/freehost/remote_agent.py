@@ -705,6 +705,36 @@ def ensure_snapshot(
     )
 
 
+def check_resource_env(torch: Any, device: str) -> None:
+    problems: list[str] = []
+    min_ram = _int_env_or_none("FREEHOST_MIN_RAM_BYTES")
+    if min_ram is not None:
+        try:
+            total_ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        except (AttributeError, OSError, ValueError):
+            total_ram = None
+        if total_ram is None:
+            problems.append("RAM: total RAM could not be measured")
+        elif total_ram < min_ram:
+            problems.append(f"RAM: {total_ram} bytes measured, need at least {min_ram} bytes")
+    min_vram = _int_env_or_none("FREEHOST_MIN_VRAM_BYTES")
+    if min_vram is not None and device == "cuda":
+        try:
+            free_vram, _total = torch.cuda.mem_get_info()
+        except Exception:
+            free_vram = None
+        if free_vram is None:
+            problems.append("VRAM: free GPU memory could not be measured")
+        elif free_vram < min_vram:
+            problems.append(
+                f"VRAM: {free_vram} bytes free, need at least {min_vram} bytes"
+            )
+    if min_vram is not None and device != "cuda" and QUANTIZATION != "fp16":
+        problems.append(f"VRAM: precision {QUANTIZATION} requires CUDA")
+    if problems:
+        raise ValueError("model preflight failed: " + "; ".join(problems))
+
+
 def load_model() -> None:
     global _MODEL, _TOKENIZER
     with _LOAD_LOCK:
@@ -723,6 +753,8 @@ def load_model() -> None:
             device = "cpu"
             dtype = torch.float32
 
+        if not ALLOW_RESOURCE_OVERRIDE:
+            check_resource_env(torch, device)
         STATE["phase"] = "resolving"
         revision, artifact_bytes = resolve_model_metadata(MODEL, MODEL_REVISION)
         expected = _int_env_or_none("FREEHOST_EXPECTED_ARTIFACT_BYTES")

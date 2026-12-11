@@ -472,6 +472,28 @@ def test_redact_strips_tokens_and_bearer_values():
     assert "<redacted>" in redacted
 
 
+def test_check_resource_env_rejects_insufficient_ram_and_vram(monkeypatch):
+    import pytest
+
+    class FakeCuda:
+        @staticmethod
+        def mem_get_info():
+            return 1024, 2048
+
+    class FakeTorch:
+        cuda = FakeCuda
+
+    monkeypatch.setenv("FREEHOST_MIN_RAM_BYTES", str(10**18))
+    monkeypatch.setenv("FREEHOST_MIN_VRAM_BYTES", "4096")
+    with pytest.raises(ValueError, match="RAM:"):
+        remote_agent.check_resource_env(FakeTorch, "cuda")
+    monkeypatch.setenv("FREEHOST_MIN_RAM_BYTES", "1")
+    with pytest.raises(ValueError, match="VRAM:"):
+        remote_agent.check_resource_env(FakeTorch, "cuda")
+    monkeypatch.setenv("FREEHOST_MIN_VRAM_BYTES", "1")
+    remote_agent.check_resource_env(FakeTorch, "cuda")
+
+
 def test_cache_endpoints_require_token_and_prune_protects_active(monkeypatch, tmp_path):
     make_snapshot(tmp_path, remote_agent.MODEL, weight_bytes=10)
     other = make_snapshot(tmp_path, "org/other", weight_bytes=10)

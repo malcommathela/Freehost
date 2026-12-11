@@ -120,7 +120,7 @@ class ReadyColab:
     def hardware(self, name):
         from freehost.colab import Hardware
 
-        return Hardware("Tesla T4", 15360, 0, None, None, None)
+        return Hardware("Tesla T4", 15360, 0, 12 * 1024**3, 100 * 1024**3, "3.12")
 
     def exec_shell(self, session, script, timeout=120.0):
         return self.Result()
@@ -255,6 +255,24 @@ def test_concurrent_recovery_restarts_tunnel_once():
     scenario_result = asyncio.run(scenario())
     assert len(scenario_result) == 2
     assert FakeTunnel.starts == 1
+
+
+def test_preflight_failure_aborts_before_upload():
+    class LowDiskColab(ReadyColab):
+        uploads = []
+
+        def hardware(self, name):
+            from freehost.colab import Hardware
+
+            return Hardware("Tesla T4", 15360, 0, 12 * 1024**3, 100, "3.12")
+
+        def upload(self, session, local_path, remote_path):
+            type(self).uploads.append(remote_path)
+
+    orchestrator = ColabOrchestrator(Settings(), colab=LowDiskColab())
+    with pytest.raises(RuntimeUnavailable, match="preflight failed"):
+        asyncio.run(orchestrator.start())
+    assert LowDiskColab.uploads == []
 
 
 def test_reused_cpu_session_fails_fast_with_down_instructions():

@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from .colab import ColabCLI, Hardware, Session
-from .config import Settings
+from .config import Settings, preflight_issues, requirements_for
 from .errors import ColabNotInstalled, FreeHostError, RuntimeUnavailable, TunnelError
 from .remote import RemoteInference
 from .tunnel import SSHTunnel
@@ -95,6 +95,24 @@ class ColabOrchestrator:
         else:
             self.log.warning("No GPU is visible on the Colab runtime; inference will be slow")
 
+        requirements = requirements_for(self.settings)
+        issues = preflight_issues(
+            requirements.profile,
+            precision=requirements.precision,
+            disk_free_bytes=hardware.disk_free_bytes,
+            ram_bytes=hardware.ram_bytes,
+            vram_total_mb=hardware.vram_total_mb,
+            vram_used_mb=hardware.vram_used_mb,
+            disk_reserve_bytes=self.settings.disk_reserve_bytes,
+            cache_max_bytes=self.settings.cache_max_bytes,
+            require_gpu=requirements.precision != "fp16" or hardware.gpu_name is not None,
+            override=self.settings.allow_resource_override,
+        )
+        if issues:
+            raise RuntimeUnavailable(
+                "model preflight failed before download: " + "; ".join(issues)
+            )
+
         self._token = secrets.token_urlsafe(32)
         await asyncio.to_thread(self._upload, session.name, self._token)
         await asyncio.to_thread(self._launch_agent, session.name)
@@ -156,8 +174,14 @@ class ColabOrchestrator:
         )
         self.colab.upload(session, str(agent), f"{REMOTE_DIR}/{AGENT_NAME}")
 
+        requirements = requirements_for(self.settings)
         values = {
             "FREEHOST_MODEL": self.settings.model,
+            "FREEHOST_QUANTIZATION": requirements.precision,
+            "FREEHOST_MODEL_REVISION": requirements.revision or "",
+            "FREEHOST_EXPECTED_ARTIFACT_BYTES": str(requirements.artifact_bytes or ""),
+            "FREEHOST_MIN_RAM_BYTES": str(requirements.min_ram_bytes or ""),
+            "FREEHOST_MIN_VRAM_BYTES": str(requirements.min_vram_bytes or ""),
             "FREEHOST_INFERENCE_TOKEN": token,
             "FREEHOST_REMOTE_PORT": str(self.settings.remote_port),
             "FREEHOST_MAX_INPUT_TOKENS": str(self.settings.context_tokens),

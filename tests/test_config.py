@@ -96,3 +96,88 @@ def test_profiles_are_isolated_and_complete():
         assert profile.context_tokens == 32768
         assert profile.output_tokens == 2048
     assert Settings().model_id == "qwen2.5-1.5b-instruct"
+
+
+def test_all_profiles_carry_requirements_and_provenance():
+    for profile in MODEL_PROFILES.values():
+        assert profile.revision and len(profile.revision) == 40
+        assert profile.artifact_bytes and profile.artifact_bytes > 0
+        assert profile.min_ram_bytes and profile.min_ram_bytes > 0
+        assert profile.min_vram_bytes and profile.min_vram_bytes > 0
+        assert profile.license
+        assert profile.resources_source
+        assert profile.precision == "fp16"
+        assert profile.min_vram_bytes < 14 * 1024**3
+        assert profile.min_ram_bytes < 12 * 1024**3
+
+
+def test_preflight_exact_fit_passes_and_one_byte_under_fails():
+    from freehost.config import check_preflight, preflight_issues
+
+    profile = model_profile("qwen2.5-3b-instruct")
+    fit = dict(
+        disk_free_bytes=profile.artifact_bytes + 1000,
+        ram_bytes=profile.min_ram_bytes,
+        vram_total_mb=15360,
+        vram_used_mb=0,
+        disk_reserve_bytes=1000,
+        cache_max_bytes=20 * 1024**3,
+    )
+    assert preflight_issues(profile, **fit) == []
+    check_preflight(profile, **fit)
+    under_disk = dict(fit, disk_free_bytes=profile.artifact_bytes + 999)
+    assert any("disk:" in issue for issue in preflight_issues(profile, **under_disk))
+    under_ram = dict(fit, ram_bytes=profile.min_ram_bytes - 1)
+    assert any("RAM:" in issue for issue in preflight_issues(profile, **under_ram))
+    used_gpu = dict(fit, vram_used_mb=15360 - 1024)
+    assert any("VRAM:" in issue for issue in preflight_issues(profile, **used_gpu))
+
+
+def test_preflight_missing_measurements_fail_closed():
+    from freehost.config import preflight_issues
+
+    profile = model_profile("qwen2.5-1.5b-instruct")
+    issues = preflight_issues(profile)
+    assert any("disk:" in issue for issue in issues)
+    assert any("RAM:" in issue for issue in issues)
+
+
+def test_preflight_override_bypasses_resource_shortfalls_but_not_cache_cap():
+    from freehost.config import preflight_issues
+
+    profile = model_profile("qwen2.5-1.5b-instruct")
+    short = dict(disk_free_bytes=0, ram_bytes=0, override=True)
+    assert preflight_issues(profile, **short) == []
+    capped = dict(short, cache_max_bytes=100)
+    assert any(issue.startswith("cache:") for issue in preflight_issues(profile, **capped))
+
+
+def test_custom_model_requirements_are_unknown_until_override(monkeypatch):
+    from freehost.config import ModelProfile, preflight_issues, requirements_for
+
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "custom")
+    monkeypatch.setenv("FREEHOST_MODEL", "org/custom-model")
+    requirements = requirements_for(Settings.from_env())
+    assert requirements.known is False
+    assert requirements.artifact_bytes is None
+    custom = ModelProfile("custom", "org/custom-model")
+    assert any("unknown" in issue for issue in preflight_issues(custom, disk_free_bytes=10**12))
+    assert preflight_issues(custom, override=True) == []
+
+
+def test_quantized_vram_estimate_is_smaller_than_fp16():
+    from freehost.config import precision_vram_bytes
+
+    profile = model_profile("qwen2.5-3b-instruct")
+    assert precision_vram_bytes(profile, "bnb-4bit") < precision_vram_bytes(profile, "fp16")
+    assert precision_vram_bytes(profile, "bnb-8bit") < precision_vram_bytes(profile, "fp16")
+
+
+def test_requirements_for_known_profile_uses_immutable_revision(monkeypatch):
+    from freehost.config import requirements_for
+
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen2.5-coder-3b-instruct")
+    requirements = requirements_for(Settings.from_env())
+    assert requirements.known is True
+    assert requirements.revision == "488639f1ff808d1d3d0ba301aef8c11461451ec5"
+    assert requirements.precision == "fp16"

@@ -91,6 +91,49 @@ def test_models_command_lists_consumer_models(monkeypatch, capsys):
     assert "qwen3-4b-instruct-2507" in out
     assert "qwen2.5-coder-3b-instruct" in out
     assert "Qwen/Qwen3-4B-Instruct-2507" in out
+    assert "fp16" in out
+    assert "ARTIFACT" in out
+    assert "measured-vram" in out
+
+
+def test_doctor_reports_model_requirements_without_download(monkeypatch, tmp_path, capsys):
+    settings = doctor_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(main, "ColabCLI", FakeColabOk)
+    assert main.run_doctor(settings) == 0
+    out = capsys.readouterr().out
+    assert "requires" in out
+    assert "artifact" in out
+    assert "cache budget" in out
+
+
+class FakeCacheColab:
+    seen_code = ""
+
+    def __init__(self, binary):
+        pass
+
+    def exec_python(self, session, code, timeout=120.0):
+        FakeCacheColab.seen_code = code
+
+        class Result:
+            stdout = (
+                'FREEHOST_CACHE_JSON={"deleted": ["org/old"], "freed_bytes": 2048, '
+                '"cache_bytes": 4096, "cache_max_bytes": 1000, '
+                '"disk_free_bytes": 5000, "protected_repo": "org/active", "models": []}'
+            )
+
+        return Result()
+
+
+def test_cache_prune_command_parses_remote_result(monkeypatch, capsys):
+    monkeypatch.setattr(main, "ColabCLI", FakeCacheColab)
+    settings = Settings(model="org/active")
+    assert main.run_cache(settings, "prune") == 0
+    out = capsys.readouterr().out
+    assert "org/old" in out
+    assert "org/active" in out
+    assert "prune_cache" in FakeCacheColab.seen_code
+    assert "active_repo='org/active'" in FakeCacheColab.seen_code.replace('"', "'") or "org/active" in FakeCacheColab.seen_code
 
 
 def test_ensure_api_key_creates_private_reused_file(monkeypatch, tmp_path):
