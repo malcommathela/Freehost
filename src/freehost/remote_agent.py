@@ -20,6 +20,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import stat as stat_module
 import sys
 import threading
 import time
@@ -464,14 +465,47 @@ def repo_cache_dirname(repo: str) -> str:
 
 def _dir_bytes(path: Path) -> int:
     total = 0
+    seen: set[tuple[int, int]] = set()
     for entry in path.rglob("*"):
-        if entry.is_symlink() or not entry.is_file():
-            continue
         try:
-            total += entry.stat().st_size
+            info = entry.stat()
         except OSError:
             continue
+        if not stat_module.S_ISREG(info.st_mode):
+            continue
+        key = (info.st_dev, info.st_ino)
+        if key in seen:
+            continue
+        seen.add(key)
+        total += info.st_size
     return total
+
+
+def _referenced_files(root: Path) -> set[Path]:
+    referenced: set[Path] = set()
+    for link in root.glob("models--*/snapshots/*/*"):
+        if link.is_symlink():
+            referenced.add(link.resolve())
+    return referenced
+
+
+def _prune_unreferenced_cas(root: Path) -> int:
+    blobs_root = root / "blobs"
+    if not blobs_root.is_dir():
+        return 0
+    referenced = _referenced_files(root)
+    freed = 0
+    for entry in list(blobs_root.rglob("*")):
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        if entry.resolve() in referenced:
+            continue
+        try:
+            freed += entry.stat().st_size
+            entry.unlink()
+        except OSError:
+            continue
+    return freed
 
 
 def _repo_from_dirname(name: str) -> str:
@@ -481,13 +515,12 @@ def _repo_from_dirname(name: str) -> str:
 def cache_usage(root: Path | None = None) -> dict[str, Any]:
     root = root or cache_root()
     models: list[dict[str, Any]] = []
-    total = 0
+    total = _dir_bytes(root) if root.is_dir() else 0
     if root.is_dir():
         for entry in sorted(root.iterdir(), key=lambda p: p.name):
             if not entry.is_dir() or not entry.name.startswith("models--"):
                 continue
             size = _dir_bytes(entry)
-            total += size
             try:
                 updated = entry.stat().st_mtime
             except OSError:
@@ -571,15 +604,17 @@ def prune_cache(
             candidates.append((mtime, entry, _dir_bytes(entry)))
     candidates.sort(key=lambda item: (item[0], item[1].name))
     deleted: list[str] = []
-    freed = 0
+    before_total = total
     for _, entry, size in candidates:
         if budget is not None and total <= budget:
             break
         shutil.rmtree(entry)
         deleted.append(_repo_from_dirname(entry.name))
-        freed += size
         total -= size
+    if deleted:
+        _prune_unreferenced_cas(root)
     after = cache_usage(root)
+    freed = max(before_total - int(after["cache_bytes"] or 0), 0)
     return {
         "deleted": deleted,
         "freed_bytes": freed,

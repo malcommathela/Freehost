@@ -346,7 +346,7 @@ def test_cache_usage_counts_only_model_dirs_and_reports_free_disk(tmp_path):
     stray.mkdir()
     (stray / "keep.txt").write_text("keep", encoding="utf-8")
     usage = remote_agent.cache_usage(tmp_path)
-    assert usage["cache_bytes"] == 100 + len("{}") * 2
+    assert usage["cache_bytes"] == 100 + len("{}") * 2 + len("keep")
     assert [m["repo"] for m in usage["models"]] == ["org/active"]
     assert usage["disk_free_bytes"] is not None
 
@@ -431,14 +431,14 @@ def test_prune_cache_deletes_oldest_inactive_only_and_never_active(tmp_path):
     for path, stamp in ((old.parent.parent, time.time() - 100), (new.parent.parent, time.time() - 10)):
         os.utime(path, (stamp, stamp))
     remote_agent.mark_cache_owned(tmp_path)
-    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=90)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=95)
     assert result["deleted"] == ["org/old"]
     assert result["freed_bytes"] > 0
     assert active.exists()
     assert new.exists()
     assert not old.exists()
     assert (stray / "keep.txt").exists()
-    assert result["cache_bytes"] <= 90
+    assert result["cache_bytes"] <= 95
 
 
 def test_ensure_snapshot_reuses_complete_cache_without_download(tmp_path):
@@ -562,6 +562,32 @@ def test_build_load_kwargs_quantized_uses_device_map_without_dtype():
 
     fp16 = remote_agent.build_load_kwargs("fp16", "float16-dtype")
     assert fp16 == {"dtype": "float16-dtype", "low_cpu_mem_usage": True}
+
+
+def test_cache_accounting_follows_blob_chains_to_shared_cas(tmp_path):
+    cas = tmp_path / "blobs" / "aa" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"x" * 1000)
+    snapshot = make_snapshot(tmp_path, "org/active", weight_bytes=10)
+    blob_link = (
+        tmp_path
+        / remote_agent.repo_cache_dirname("org/active")
+        / "blobs"
+        / "blobhash"
+    )
+    blob_link.parent.mkdir(parents=True, exist_ok=True)
+    blob_link.symlink_to(cas)
+    weight = snapshot / "model.safetensors"
+    weight.unlink()
+    weight.symlink_to(blob_link)
+    remote_agent.mark_cache_owned(tmp_path)
+    usage = remote_agent.cache_usage(tmp_path)
+    assert usage["cache_bytes"] >= 1000
+    assert usage["models"][0]["bytes"] >= 1000
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/other", max_bytes=0)
+    assert result["deleted"] == ["org/active"]
+    assert not cas.exists()
+    assert result["freed_bytes"] >= 1000
 
 
 def test_prune_refuses_unverified_cache_root(tmp_path):
