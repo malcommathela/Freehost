@@ -75,7 +75,7 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
             min_vram_bytes=2_400_000_000,
             precision="bnb-4bit",
             license="see repo LICENSE",
-            resources_source="measured-t4-browser-2026-12-11 peak-vram=2107546624 peak-rss=7315382272 (single trial, experiments/issue16/browser-smoke-results.json); artifact=hf-tree@revision; bitsandbytes 0.50.2",
+            resources_source="measured-t4-2026-12-11/12 peak-vram=2140733440 peak-rss=6596042752 (experiments/issue16/results.json + api-e2e-results.json); artifact=hf-tree@revision; bitsandbytes 0.51.0",
         ),
     )
 }

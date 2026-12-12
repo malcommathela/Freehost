@@ -1,0 +1,561 @@
+{
+  "configs": [
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "artifact_bytes": 3098973447,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": false,
+        "download_s": 33.85,
+        "model_load_s": 52.72,
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117440782336,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 120543010816
+      },
+      "peak_rss_after_load_bytes": 7303974912,
+      "wall_s": 52.727,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 1.581,
+          "ttft_ms": 1092.6,
+          "decode_tokens_per_s": 36.21,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 1562.1,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.586,
+          "ttft_ms": 103.2,
+          "decode_tokens_per_s": 35.32,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 584.5,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.583,
+          "ttft_ms": 103.1,
+          "decode_tokens_per_s": 35.5,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 581.9,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.105,
+          "ttft_ms": 38.0,
+          "decode_tokens_per_s": 45.23,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 104.3,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.684,
+          "ttft_ms": 72.4,
+          "decode_tokens_per_s": 32.76,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 682.8,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 3088347136,
+      "disk_after": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401473024
+      },
+      "disk_high_water_bytes": 3098975000,
+      "peak_rss_bytes": 7303974912,
+      "vram_peak_bytes": 3113635840,
+      "label": "qwen2.5-1.5b-fp16",
+      "config": {
+        "label": "qwen2.5-1.5b-fp16",
+        "repo": "Qwen/Qwen2.5-1.5B-Instruct",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 59.361,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "artifact_bytes": 3098973447,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": true,
+        "download_s": 0.0,
+        "model_load_s": 10.68,
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432
+      },
+      "peak_rss_after_load_bytes": 7092453376,
+      "wall_s": 10.69,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 1.015,
+          "ttft_ms": 514.3,
+          "decode_tokens_per_s": 34.88,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 1001.7,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.564,
+          "ttft_ms": 101.3,
+          "decode_tokens_per_s": 36.81,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 563.1,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.677,
+          "ttft_ms": 115.4,
+          "decode_tokens_per_s": 30.31,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 676.3,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.144,
+          "ttft_ms": 55.5,
+          "decode_tokens_per_s": 34.85,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 141.6,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.855,
+          "ttft_ms": 92.1,
+          "decode_tokens_per_s": 26.29,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 852.8,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 3088347136,
+      "disk_after": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432
+      },
+      "disk_high_water_bytes": 3098975000,
+      "peak_rss_bytes": 7092453376,
+      "vram_peak_bytes": 3113635840,
+      "label": "qwen2.5-1.5b-fp16",
+      "config": {
+        "label": "qwen2.5-1.5b-fp16",
+        "repo": "Qwen/Qwen2.5-1.5B-Instruct",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 16.079,
+      "returncode": 0,
+      "phase": "warm"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": false,
+        "download_s": 53.71,
+        "model_load_s": 82.87,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217385472,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 117401358336
+      },
+      "peak_rss_after_load_bytes": 8698740736,
+      "wall_s": 82.877,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.031,
+          "ttft_ms": 498.9,
+          "decode_tokens_per_s": 23.29,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1014.0,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.549,
+          "ttft_ms": 68.1,
+          "decode_tokens_per_s": 25.08,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 546.6,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.51,
+          "ttft_ms": 46.3,
+          "decode_tokens_per_s": 25.94,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 508.8,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.129,
+          "ttft_ms": 46.0,
+          "decode_tokens_per_s": 36.46,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 128.2,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 1.168,
+          "ttft_ms": 101.5,
+          "decode_tokens_per_s": 18.78,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 1166.4,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 6285648896,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217385472
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 8698740736,
+      "vram_peak_bytes": 6316221440,
+      "label": "qwen2.5-3b-fp16",
+      "config": {
+        "label": "qwen2.5-3b-fp16",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 88.464,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": true,
+        "download_s": 0.0,
+        "model_load_s": 31.09,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376
+      },
+      "peak_rss_after_load_bytes": 9614733312,
+      "wall_s": 31.1,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.004,
+          "ttft_ms": 470.0,
+          "decode_tokens_per_s": 23.11,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 989.2,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.509,
+          "ttft_ms": 46.1,
+          "decode_tokens_per_s": 25.98,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 508.0,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.515,
+          "ttft_ms": 48.1,
+          "decode_tokens_per_s": 25.76,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 513.9,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.13,
+          "ttft_ms": 46.7,
+          "decode_tokens_per_s": 36.33,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 129.2,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.852,
+          "ttft_ms": 101.5,
+          "decode_tokens_per_s": 26.7,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 850.7,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 6285648896,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 9614733312,
+      "vram_peak_bytes": 6316221440,
+      "label": "qwen2.5-3b-fp16",
+      "config": {
+        "label": "qwen2.5-3b-fp16",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 36.621,
+      "returncode": 0,
+      "phase": "warm"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "error",
+        "phase": "error",
+        "device": null,
+        "gpu": null,
+        "quantization": "bnb-4bit",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": null,
+        "artifact_bytes_source": null,
+        "cache_hit": null,
+        "download_s": null,
+        "model_load_s": 3.03,
+        "cache_bytes": null,
+        "disk_free_bytes": null,
+        "error": "ValueError: quantization bnb-4bit requires bitsandbytes, which is not installed; refusing to fall back to fp16"
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 111217377280
+      },
+      "peak_rss_after_load_bytes": 598716416,
+      "wall_s": 3.037,
+      "generations": [],
+      "label": "qwen2.5-3b-bnb4",
+      "config": {
+        "label": "qwen2.5-3b-bnb4",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "bnb-4bit"
+      },
+      "child_wall_s": 4.497,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "error",
+        "phase": "error",
+        "device": null,
+        "gpu": null,
+        "quantization": "bnb-4bit",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": null,
+        "artifact_bytes_source": null,
+        "cache_hit": null,
+        "download_s": null,
+        "model_load_s": 2.85,
+        "cache_bytes": null,
+        "disk_free_bytes": null,
+        "error": "ValueError: quantization bnb-4bit requires bitsandbytes, which is not installed; refusing to fall back to fp16"
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 111217377280
+      },
+      "peak_rss_after_load_bytes": 598765568,
+      "wall_s": 2.854,
+      "generations": [],
+      "label": "qwen2.5-3b-bnb4",
+      "config": {
+        "label": "qwen2.5-3b-bnb4",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "bnb-4bit"
+      },
+      "child_wall_s": 3.998,
+      "returncode": 0,
+      "phase": "warm"
+    }
+  ],
+  "recovery": {
+    "interrupted_after_s": 4,
+    "incomplete_files_after_kill": 1,
+    "probe_cache_isolated": true
+  }
+}

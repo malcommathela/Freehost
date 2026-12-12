@@ -202,6 +202,20 @@ def interrupt_probe():
 
 
 def run_child(config):
+    if config["quantization"].startswith("bnb"):
+        probe = subprocess.run(
+            [sys.executable, "-c", "import bitsandbytes"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if probe.returncode != 0:
+            print(f"installing bitsandbytes for {config['label']}...", flush=True)
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", "--no-input", "bitsandbytes"],
+                timeout=900,
+                check=False,
+            )
     config_home = BENCH_DIR / f"hf-{config['label']}"
     env = dict(os.environ)
     env.update(

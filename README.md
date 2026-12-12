@@ -321,7 +321,7 @@ gates are never bypassed by the override.
 | `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | 6,183,464,935 | ~6.3 GB | Recommended for harness tool loops. |
 | `qwen3-4b-instruct-2507` | `Qwen/Qwen3-4B-Instruct-2507` | Apache-2.0 | 8,060,917,568 | ~7.8 GB | Tool-capable; needs explicit tool instruction (see compatibility doc). |
 | `qwen2.5-coder-3b-instruct` | `Qwen/Qwen2.5-Coder-3B-Instruct` | Apache-2.0 | 6,183,465,285 | ~6.2 GB | Code-specialised; tool-call format is unstable (see compatibility doc). |
-| `qwen2.5-3b-instruct-bnb4` | `Qwen/Qwen2.5-3B-Instruct` | see repo LICENSE | 6,183,464,935 | 2,107,546,624 peak (measured) | Same weights at runtime-quantized 4-bit. T4 browser-session validation 2026-12-11: load+correct generation, ~3× less VRAM, slower decode (12.9 vs 23.4 tok/s, 12-token samples). Single trial — tool-use/API revalidation pending. Not a consumer/setup default. |
+| `qwen2.5-3b-instruct-bnb4` | `Qwen/Qwen2.5-3B-Instruct` | see repo LICENSE | 6,183,464,935 | 2,140,733,440 peak (measured) | Same weights at runtime-quantized 4-bit. T4-validated 2026-12-11/12: ~3× less VRAM than fp16, slower decode (~13 vs ~25 tok/s on short samples); coding, arithmetic, tool-use, streaming, and both API dialects pass. Not a consumer/setup default. |
 
 #### Model cache and cleanup
 
@@ -348,14 +348,14 @@ fallback: missing bitsandbytes, missing CUDA, or insufficient GPU compute
 capability (≥7.5 for 4-bit, ≥6.0 for 8-bit) fails the load with the reason.
 fp16 remains the default and the existing model IDs are unchanged. The
 `qwen2.5-3b-instruct-bnb4` profile (same pinned artifact, bitsandbytes
-4-bit at load) was validated on a real T4 in a browser session on
-2026-12-11: correct generation, peak VRAM 2,107,546,624 bytes vs
-6,301,054,976 fp16, warm load 35.9 s. It is selectable by
-`FREEHOST_MODEL_ID` but is not a setup/consumer default, and its
-tool-use and through-the-API checks are still pending — see
-[experiments/issue16/REPORT.md](experiments/issue16/REPORT.md). Runtime
-quantization does not shrink the downloaded artifact (same 6.18 GB on
-disk); it reduces VRAM, at a decode-speed cost on the T4.
+4-bit at load) was validated on a real T4 on 2026-12-11/12 (browser
+session plus CLI-allocated session): peak VRAM 2,140,733,440 bytes vs
+6,316,221,440 fp16, warm load 22.4 s, and coding/arithmetic/tool-use/
+streaming checks pass through both the OpenAI and Anthropic APIs. It is
+selectable by `FREEHOST_MODEL_ID` but is not a setup/consumer default —
+see [experiments/issue16/REPORT.md](experiments/issue16/REPORT.md).
+Runtime quantization does not shrink the downloaded artifact (same
+6.18 GB on disk); it reduces VRAM, at a decode-speed cost on the T4.
 
 `microsoft/Phi-4-mini-instruct` was evaluated on the T4 (loads and streams,
 ~7.4 GB VRAM) but is **not** supported: its tool-call output format is

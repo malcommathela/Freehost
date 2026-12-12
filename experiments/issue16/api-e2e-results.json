@@ -1,0 +1,67 @@
+{
+  "model_id": "qwen2.5-3b-instruct-bnb4",
+  "quantization": "bnb-4bit",
+  "checks": {
+    "openai_coding": {
+      "status": 200,
+      "text": "def add(a, b):\n    return a + b",
+      "check_def_add": true,
+      "freehost": {
+        "ttft_ms": 1242.5,
+        "prompt_tokens": 50,
+        "completion_tokens": 12,
+        "decode_tokens_per_s": 12.02,
+        "total_ms": 2241.1,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      }
+    },
+    "anthropic_arithmetic": {
+      "status": 200,
+      "text": "42",
+      "check_42": true,
+      "stop_reason": "end_turn"
+    },
+    "openai_tool_use": {
+      "status": 200,
+      "finish_reason": "tool_calls",
+      "tool_calls": [
+        {
+          "id": "call_482542d1926749bc94b50ed4",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"city\": \"Paris\"}"
+          }
+        }
+      ],
+      "check_tool_call": true
+    },
+    "openai_streaming": {
+      "chunks": 4,
+      "check_multi_chunk": true
+    }
+  },
+  "health_ready": true,
+  "health_last": {
+    "runtime": "colab",
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "session": "freehost",
+    "context_tokens": 32768,
+    "output_tokens": 2048,
+    "status": "ready",
+    "ready": true,
+    "error": null,
+    "recovery_error": null,
+    "hardware": {
+      "gpu": "Tesla T4",
+      "vram_total_mb": 15360,
+      "vram_used_mb": 0,
+      "ram_bytes": 13605818368,
+      "disk_free_bytes": 120838225920,
+      "python": "3.13.18"
+    }
+  }
+}

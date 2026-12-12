@@ -1,35 +1,707 @@
 {
-  "issue": 20,
-  "status": "partial_t4_browser_smoke_measured_cli_allocation_still_blocked",
-  "blocker": "Colab CLI backend HTTP 503 while allocating T4 on every attempt (22+ total, including after disconnecting the browser session; G4/L4 not entitled). Web UI allocation works for this account: the account holder ran browser_smoke.py in a browser-connected T4 session, producing genuine T4 fp16-vs-bnb4 measurements (browser-smoke-results.json, single trial per config). Full CLI benchmark (>=3 trials, tool-use, through-API) still owed.",
-  "live_attempts": {
-    "t4_cli_allocation_attempts_total": 22,
-    "t4_result": "HTTP 503 allocating T4 via CLI in all rounds",
-    "browser_t4_result": "web UI connects to Tesla T4 (15 GB GPU RAM) successfully",
-    "sessions_after": "none active via CLI"
+  "provenance": "CLI-allocated Colab T4 session freehost-bench16 (gpu-t4-s-ft-usw4a1-3qtuphs8buwtd) on 2026-12-12. fp16 cold/warm phases ran inside the kernel-exec benchmark (experiments/issue16/benchmark_remote.py); that exec channel dropped during the bnb phases (bitsandbytes not yet installed), after writing per-phase checkpoints. bnb-4bit cold/warm phases were re-run over SSH (same harness run_child) after installing bitsandbytes and wiping the bnb cache dir for a genuine cold download. Raw per-phase checkpoints: benchmark-checkpoint.json (fp16) and bnb-phases.json (bnb4).",
+  "recovery": {
+    "interrupted_after_s": 4,
+    "incomplete_files_after_kill": 1,
+    "probe_cache_isolated": true
   },
-  "browser_t4_smoke": {
-    "file": "browser-smoke-results.json",
-    "gpu": "Tesla T4",
-    "compute_capability": "7.5",
-    "versions": {"torch": "2.14.1+cu130", "transformers": "5.24.1", "huggingface_hub": "1.33.0", "bitsandbytes": "0.50.2", "cuda": "13.0"},
-    "fp16": {"download_s": 101.64, "load_s_incl_download": 139.45, "vram_peak_bytes": 6301054976, "peak_rss_bytes": 9756749824, "ttft_ms": 1103.4, "decode_tokens_per_s": 23.4, "check_def_add": true},
-    "bnb4": {"cache_hit": true, "load_s": 35.91, "vram_peak_bytes": 2107546624, "peak_rss_bytes": 7315382272, "ttft_ms": 964.7, "decode_tokens_per_s": 12.87, "check_def_add": true},
-    "trials_per_config": 1,
-    "still_owed": [">=3 comparable trials per config", "tool-use check for bnb4", "through-API (OpenAI/Anthropic) quantized run", "full cold/warm CLI benchmark"]
-  },
-  "cpu_probe": {
-    "file": "cpu-probe-results.json",
-    "device": "cpu-session (not a GPU measurement)",
-    "resolved_artifact_bytes": 3098973447,
-    "cold_acquire_s": 23.321,
-    "warm_acquire_s": 0.005,
-    "cache_bytes_after_fix": 3312161201
-  },
-  "planned_gpu_configs": [
-    {"label": "qwen2.5-1.5b-fp16", "repo": "Qwen/Qwen2.5-1.5B-Instruct", "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306", "quantization": "fp16"},
-    {"label": "qwen2.5-3b-fp16", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "fp16"},
-    {"label": "qwen2.5-3b-bnb4", "repo": "Qwen/Qwen2.5-3B-Instruct", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "quantization": "bnb-4bit"}
+  "configs": [
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "artifact_bytes": 3098973447,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": false,
+        "download_s": 33.85,
+        "model_load_s": 52.72,
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117440782336,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 120543010816
+      },
+      "peak_rss_after_load_bytes": 7303974912,
+      "wall_s": 52.727,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 1.581,
+          "ttft_ms": 1092.6,
+          "decode_tokens_per_s": 36.21,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 1562.1,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.586,
+          "ttft_ms": 103.2,
+          "decode_tokens_per_s": 35.32,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 584.5,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.583,
+          "ttft_ms": 103.1,
+          "decode_tokens_per_s": 35.5,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 581.9,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.105,
+          "ttft_ms": 38.0,
+          "decode_tokens_per_s": 45.23,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 104.3,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.684,
+          "ttft_ms": 72.4,
+          "decode_tokens_per_s": 32.76,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 682.8,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 3088347136,
+      "disk_after": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401473024
+      },
+      "disk_high_water_bytes": 3098975000,
+      "peak_rss_bytes": 7303974912,
+      "vram_peak_bytes": 3113635840,
+      "label": "qwen2.5-1.5b-fp16",
+      "config": {
+        "label": "qwen2.5-1.5b-fp16",
+        "repo": "Qwen/Qwen2.5-1.5B-Instruct",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 59.361,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "artifact_bytes": 3098973447,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": true,
+        "download_s": 0.0,
+        "model_load_s": 10.68,
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432
+      },
+      "peak_rss_after_load_bytes": 7092453376,
+      "wall_s": 10.69,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 1.015,
+          "ttft_ms": 514.3,
+          "decode_tokens_per_s": 34.88,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 1001.7,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.564,
+          "ttft_ms": 101.3,
+          "decode_tokens_per_s": 36.81,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 563.1,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "```python\ndef add(a, b):\n    return a + b\n```",
+          "tool_calls": 0,
+          "elapsed_s": 0.677,
+          "ttft_ms": 115.4,
+          "decode_tokens_per_s": 30.31,
+          "prompt_tokens": 50,
+          "completion_tokens": 17,
+          "total_ms": 676.3,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.144,
+          "ttft_ms": 55.5,
+          "decode_tokens_per_s": 34.85,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 141.6,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.855,
+          "ttft_ms": 92.1,
+          "decode_tokens_per_s": 26.29,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 852.8,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 3088347136,
+      "disk_after": {
+        "cache_bytes": 3098975000,
+        "disk_free_bytes": 117401362432
+      },
+      "disk_high_water_bytes": 3098975000,
+      "peak_rss_bytes": 7092453376,
+      "vram_peak_bytes": 3113635840,
+      "label": "qwen2.5-1.5b-fp16",
+      "config": {
+        "label": "qwen2.5-1.5b-fp16",
+        "repo": "Qwen/Qwen2.5-1.5B-Instruct",
+        "revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 16.079,
+      "returncode": 0,
+      "phase": "warm"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": false,
+        "download_s": 53.71,
+        "model_load_s": 82.87,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217385472,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 117401358336
+      },
+      "peak_rss_after_load_bytes": 8698740736,
+      "wall_s": 82.877,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.031,
+          "ttft_ms": 498.9,
+          "decode_tokens_per_s": 23.29,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1014.0,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.549,
+          "ttft_ms": 68.1,
+          "decode_tokens_per_s": 25.08,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 546.6,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.51,
+          "ttft_ms": 46.3,
+          "decode_tokens_per_s": 25.94,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 508.8,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.129,
+          "ttft_ms": 46.0,
+          "decode_tokens_per_s": 36.46,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 128.2,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 1.168,
+          "ttft_ms": 101.5,
+          "decode_tokens_per_s": 18.78,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 1166.4,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 6285648896,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217385472
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 8698740736,
+      "vram_peak_bytes": 6316221440,
+      "label": "qwen2.5-3b-fp16",
+      "config": {
+        "label": "qwen2.5-3b-fp16",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 88.464,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": null,
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "fp16",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": true,
+        "download_s": 0.0,
+        "model_load_s": 31.09,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376
+      },
+      "peak_rss_after_load_bytes": 9614733312,
+      "wall_s": 31.1,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.004,
+          "ttft_ms": 470.0,
+          "decode_tokens_per_s": 23.11,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 989.2,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.509,
+          "ttft_ms": 46.1,
+          "decode_tokens_per_s": 25.98,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 508.0,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.515,
+          "ttft_ms": 48.1,
+          "decode_tokens_per_s": 25.76,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 513.9,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.13,
+          "ttft_ms": 46.7,
+          "decode_tokens_per_s": 36.33,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 129.2,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 0.852,
+          "ttft_ms": 101.5,
+          "decode_tokens_per_s": 26.7,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 850.7,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 6285648896,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 111217381376
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 9614733312,
+      "vram_peak_bytes": 6316221440,
+      "label": "qwen2.5-3b-fp16",
+      "config": {
+        "label": "qwen2.5-3b-fp16",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "fp16"
+      },
+      "child_wall_s": 36.621,
+      "returncode": 0,
+      "phase": "warm"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": "0.51.0",
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "bnb-4bit",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": false,
+        "download_s": 222.23,
+        "model_load_s": 248.01,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 104842211328,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 0,
+        "disk_free_bytes": 111026188288
+      },
+      "peak_rss_after_load_bytes": 6596042752,
+      "wall_s": 248.019,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.426,
+          "ttft_ms": 463.8,
+          "decode_tokens_per_s": 12.67,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1410.7,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.007,
+          "ttft_ms": 90.2,
+          "decode_tokens_per_s": 13.11,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1005.7,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.143,
+          "ttft_ms": 89.1,
+          "decode_tokens_per_s": 11.39,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1142.4,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.333,
+          "ttft_ms": 121.7,
+          "decode_tokens_per_s": 14.27,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 331.9,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 2.316,
+          "ttft_ms": 378.3,
+          "decode_tokens_per_s": 10.34,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 2313.5,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 2107546624,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 104842211328
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 6596042752,
+      "vram_peak_bytes": 2140733440,
+      "label": "qwen2.5-3b-bnb4",
+      "config": {
+        "label": "qwen2.5-3b-bnb4",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "bnb-4bit"
+      },
+      "child_wall_s": 256.343,
+      "returncode": 0,
+      "phase": "cold"
+    },
+    {
+      "versions": {
+        "python": "3.13.18",
+        "torch": "2.14.1+cu130",
+        "transformers": "5.24.1",
+        "huggingface_hub": "1.33.0",
+        "bitsandbytes": "0.51.0",
+        "accelerate": "1.16.0",
+        "cuda": "13.0",
+        "gpu": "Tesla T4",
+        "compute_capability": "7.5"
+      },
+      "state": {
+        "status": "ready",
+        "phase": "ready",
+        "device": "cuda",
+        "gpu": "Tesla T4",
+        "quantization": "bnb-4bit",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "artifact_bytes": 6183464935,
+        "artifact_bytes_source": "huggingface-metadata",
+        "cache_hit": true,
+        "download_s": 0.0,
+        "model_load_s": 22.4,
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 104842211328,
+        "error": null
+      },
+      "disk_before": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 104842211328
+      },
+      "peak_rss_after_load_bytes": 6414057472,
+      "wall_s": 22.408,
+      "generations": [
+        {
+          "label": "coding-1",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 1.371,
+          "ttft_ms": 438.8,
+          "decode_tokens_per_s": 13.09,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 1355.3,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-2",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.997,
+          "ttft_ms": 89.5,
+          "decode_tokens_per_s": 13.25,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 995.2,
+          "check_def_add": true
+        },
+        {
+          "label": "coding-3",
+          "text": "def add(a, b):\n    return a + b",
+          "tool_calls": 0,
+          "elapsed_s": 0.999,
+          "ttft_ms": 87.0,
+          "decode_tokens_per_s": 13.18,
+          "prompt_tokens": 50,
+          "completion_tokens": 12,
+          "total_ms": 997.7,
+          "check_def_add": true
+        },
+        {
+          "label": "arithmetic",
+          "text": "42",
+          "tool_calls": 0,
+          "elapsed_s": 0.254,
+          "ttft_ms": 89.7,
+          "decode_tokens_per_s": 18.34,
+          "prompt_tokens": 45,
+          "completion_tokens": 3,
+          "total_ms": 253.3,
+          "check_42": true
+        },
+        {
+          "label": "tool-use",
+          "text": "",
+          "tool_calls": 1,
+          "elapsed_s": 1.887,
+          "ttft_ms": 312.9,
+          "decode_tokens_per_s": 12.72,
+          "prompt_tokens": 176,
+          "completion_tokens": 20,
+          "total_ms": 1884.7,
+          "check_tool_call": true
+        }
+      ],
+      "vram_allocated_after_load_bytes": 2107546624,
+      "disk_after": {
+        "cache_bytes": 6183467041,
+        "disk_free_bytes": 104842211328
+      },
+      "disk_high_water_bytes": 6183467041,
+      "peak_rss_bytes": 6414057472,
+      "vram_peak_bytes": 2140733440,
+      "label": "qwen2.5-3b-bnb4",
+      "config": {
+        "label": "qwen2.5-3b-bnb4",
+        "repo": "Qwen/Qwen2.5-3B-Instruct",
+        "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+        "quantization": "bnb-4bit"
+      },
+      "child_wall_s": 30.323,
+      "returncode": 0,
+      "phase": "warm"
+    }
   ],
-  "catalogue_action": "qwen2.5-3b-instruct-bnb4 added (selectable by ID, not a consumer default) based on single-trial browser T4 smoke; tool/API/3-trial evidence still pending"
+  "status": "measured_t4_cli_allocation_2026-12-12",
+  "api_e2e": {
+    "file": "api-e2e-results.json",
+    "summary": "Real local server with FREEHOST_MODEL_ID=qwen2.5-3b-instruct-bnb4 against a fresh CLI T4: ready in 79.71s; OpenAI coding correct (TTFT 1242.5ms, 12.02 tok/s), Anthropic arithmetic 42, OpenAI tool call get_weather Paris, streaming multi-chunk. All HTTP 200.",
+    "checks_all_pass": true
+  },
+  "note": "results.json configs: fp16 cold/warm from kernel-exec benchmark checkpoint (benchmark-checkpoint.json), bnb4 cold/warm re-run over SSH after bitsandbytes install + cache wipe (bnb-phases.json). See REPORT.md."
 }
