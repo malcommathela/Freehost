@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from .colab import ColabCLI, Hardware, Session
-from .config import Settings
+from .config import Settings, preflight_issues, requirements_for
 from .errors import ColabNotInstalled, FreeHostError, RuntimeUnavailable, TunnelError
 from .remote import RemoteInference
 from .tunnel import SSHTunnel
@@ -37,6 +37,11 @@ fi
 set -a
 . /content/freehost/env
 set +a
+case "$FREEHOST_QUANTIZATION" in
+  bnb-*)
+    python3 -c 'import bitsandbytes' >/dev/null 2>&1 || python3 -m pip install -q --no-input bitsandbytes
+    ;;
+esac
 nohup python3 remote_agent.py >> /content/freehost/server.log 2>&1 &
 echo $! > /content/freehost/agent.pid
 echo FREEHOST_PID=$!
@@ -81,6 +86,8 @@ class ColabOrchestrator:
             session.name,
             "reused" if session.reused else "created",
         )
+        if session.reused:
+            await asyncio.to_thread(self._release_managed_agent, session.name)
         hardware = await asyncio.to_thread(self.colab.hardware, session.name)
         if hardware.gpu_name:
             self.log.info(
@@ -94,6 +101,28 @@ class ColabOrchestrator:
             )
         else:
             self.log.warning("No GPU is visible on the Colab runtime; inference will be slow")
+
+        requirements = requirements_for(self.settings)
+        artifact_cached = await asyncio.to_thread(
+            self._snapshot_cached, session.name, self.settings.model, requirements.revision
+        )
+        issues = preflight_issues(
+            requirements.profile,
+            precision=requirements.precision,
+            disk_free_bytes=hardware.disk_free_bytes,
+            ram_bytes=hardware.ram_bytes,
+            vram_total_mb=hardware.vram_total_mb,
+            vram_used_mb=hardware.vram_used_mb,
+            disk_reserve_bytes=self.settings.disk_reserve_bytes,
+            cache_max_bytes=self.settings.cache_max_bytes,
+            require_gpu=requirements.precision != "fp16" or hardware.gpu_name is not None,
+            override=self.settings.allow_resource_override,
+            artifact_cached=artifact_cached,
+        )
+        if issues:
+            raise RuntimeUnavailable(
+                "model preflight failed before download: " + "; ".join(issues)
+            )
 
         self._token = secrets.token_urlsafe(32)
         await asyncio.to_thread(self._upload, session.name, self._token)
@@ -145,6 +174,51 @@ class ColabOrchestrator:
         )
         return self.deployment
 
+    def _release_managed_agent(self, session: str) -> None:
+        script = (
+            "if [ -f /content/freehost/agent.pid ]; then "
+            'kill "$(cat /content/freehost/agent.pid)" >/dev/null 2>&1 || true; '
+            "sleep 1; fi"
+        )
+        try:
+            self.colab.exec_shell(session, script, timeout=60.0)
+        except FreeHostError:
+            pass
+
+    def _snapshot_cached(self, session: str, repo: str, revision: str | None) -> bool:
+        code = (
+            "import json\n"
+            "from pathlib import Path\n"
+            f"repo = {repo!r}\n"
+            f"revision = {revision!r}\n"
+            'root = Path("/content/freehost/hf/hub")\n'
+            'repo_dir = root / ("models--" + repo.replace("/", "--"))\n'
+            "if not revision:\n"
+            "    try:\n"
+            '        revision = (repo_dir / "refs" / "main").read_text().strip()\n'
+            "    except OSError:\n"
+            '        revision = ""\n'
+            'snap = repo_dir / "snapshots" / revision if revision else repo_dir / "snapshots" / "missing"\n'
+            "ok = snap.is_dir() and (snap / 'config.json').is_file()\n"
+            "weights = list(snap.glob('*.safetensors')) + list(snap.glob('*.bin'))\n"
+            "ok = ok and bool(weights) and all(p.stat().st_size > 0 for p in weights)\n"
+            "ok = ok and ((snap / 'tokenizer_config.json').exists() or (snap / 'tokenizer.json').exists())\n"
+            "index = snap / 'model.safetensors.index.json'\n"
+            "if ok and index.is_file():\n"
+            "    try:\n"
+            "        shards = set(json.loads(index.read_text()).get('weight_map', {}).values())\n"
+            "    except Exception:\n"
+            "        ok = False\n"
+            "    else:\n"
+            "        ok = all((snap / shard).is_file() for shard in shards)\n"
+            'print("FREEHOST_CACHED=1" if ok else "FREEHOST_CACHED=0")\n'
+        )
+        try:
+            result = self.colab.exec_python(session, code, timeout=60.0)
+        except FreeHostError:
+            return False
+        return "FREEHOST_CACHED=1" in (getattr(result, "stdout", "") or "")
+
     def _upload(self, session: str, token: str) -> None:
         agent = Path(__file__).with_name(AGENT_NAME)
         if not agent.exists():
@@ -156,14 +230,23 @@ class ColabOrchestrator:
         )
         self.colab.upload(session, str(agent), f"{REMOTE_DIR}/{AGENT_NAME}")
 
+        requirements = requirements_for(self.settings)
         values = {
             "FREEHOST_MODEL": self.settings.model,
+            "FREEHOST_QUANTIZATION": requirements.precision,
+            "FREEHOST_MODEL_REVISION": requirements.revision or "",
+            "FREEHOST_EXPECTED_ARTIFACT_BYTES": str(requirements.artifact_bytes or ""),
+            "FREEHOST_MIN_RAM_BYTES": str(requirements.min_ram_bytes or ""),
+            "FREEHOST_MIN_VRAM_BYTES": str(requirements.min_vram_bytes or ""),
             "FREEHOST_INFERENCE_TOKEN": token,
             "FREEHOST_REMOTE_PORT": str(self.settings.remote_port),
             "FREEHOST_MAX_INPUT_TOKENS": str(self.settings.context_tokens),
             "FREEHOST_MAX_OUTPUT_TOKENS": str(self.settings.output_tokens),
             "HF_HOME": f"{REMOTE_DIR}/hf",
             "PYTHONUNBUFFERED": "1",
+            "FREEHOST_CACHE_MAX_BYTES": str(self.settings.cache_max_bytes),
+            "FREEHOST_DISK_RESERVE_BYTES": str(self.settings.disk_reserve_bytes),
+            "FREEHOST_ALLOW_RESOURCE_OVERRIDE": "1" if self.settings.allow_resource_override else "0",
         }
         descriptor, path = tempfile.mkstemp(prefix="freehost-env-", suffix=".sh")
         try:

@@ -1,0 +1,29 @@
+{
+  "provenance": "Run by the account holder in a browser-connected Colab T4 session (web UI allocation; CLI allocation returns HTTP 503 for this account) via experiments/issue16/browser_smoke.py on branch feat/issue16-low-storage-quantized @5f2f0d7; output pasted back verbatim 2026-12-11.",
+  "repo": "Qwen/Qwen2.5-3B-Instruct",
+  "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+  "configs": [
+    {
+      "state": {"status": "ready", "device": "cuda", "gpu": "Tesla T4", "quantization": "fp16", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "cache_hit": false, "download_s": 101.64, "model_load_s": 139.45, "artifact_bytes": 6183464935, "cache_bytes": 6183467041, "error": null},
+      "wall_s": 139.45,
+      "vram_allocated_after_load_bytes": 6285648896,
+      "generation": {"text": "def add(a, b):\n    return a + b", "check_def_add": true, "ttft_ms": 1103.4, "decode_tokens_per_s": 23.4, "completion_tokens": 12},
+      "vram_peak_bytes": 6301054976,
+      "peak_rss_bytes": 9756749824,
+      "versions": {"torch": "2.14.1+cu130", "transformers": "5.24.1", "huggingface_hub": "1.33.0", "bitsandbytes": null, "compute_capability": "7.5", "cuda": "13.0"},
+      "quantization": "fp16",
+      "child_wall_s": 144.98
+    },
+    {
+      "state": {"status": "ready", "device": "cuda", "gpu": "Tesla T4", "quantization": "bnb-4bit", "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1", "cache_hit": true, "download_s": 0.0, "model_load_s": 35.91, "artifact_bytes": 6183464935, "cache_bytes": 6183467041, "error": null},
+      "wall_s": 35.913,
+      "vram_allocated_after_load_bytes": 2107546624,
+      "generation": {"text": "def add(a, b):\n    return a + b", "check_def_add": true, "ttft_ms": 964.7, "decode_tokens_per_s": 12.87, "completion_tokens": 12},
+      "vram_peak_bytes": 2107546624,
+      "peak_rss_bytes": 7315382272,
+      "versions": {"torch": "2.14.1+cu130", "transformers": "5.24.1", "huggingface_hub": "1.33.0", "bitsandbytes": "0.50.2", "compute_capability": "7.5", "cuda": "13.0"},
+      "quantization": "bnb-4bit",
+      "child_wall_s": 40.879
+    }
+  ]
+}

@@ -326,3 +326,375 @@ def test_collect_completion_cancels_on_disconnect():
         asyncio.run(scenario())
     assert raised.value.status_code == 499
     assert cancel.is_set()
+
+
+def make_snapshot(root, repo, revision="abc123", weight_bytes=10):
+    from pathlib import Path
+
+    model_dir = root / remote_agent.repo_cache_dirname(repo)
+    snapshot = model_dir / "snapshots" / revision
+    snapshot.mkdir(parents=True, exist_ok=True)
+    (snapshot / "config.json").write_text("{}", encoding="utf-8")
+    (snapshot / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    (snapshot / "model.safetensors").write_bytes(b"x" * weight_bytes)
+    return snapshot
+
+
+def test_cache_usage_counts_only_model_dirs_and_reports_free_disk(tmp_path):
+    make_snapshot(tmp_path, "org/active", weight_bytes=100)
+    stray = tmp_path / "unrelated"
+    stray.mkdir()
+    (stray / "keep.txt").write_text("keep", encoding="utf-8")
+    usage = remote_agent.cache_usage(tmp_path)
+    assert usage["cache_bytes"] == 100 + len("{}") * 2 + len("keep")
+    assert [m["repo"] for m in usage["models"]] == ["org/active"]
+    assert usage["disk_free_bytes"] is not None
+
+
+def test_verify_snapshot_rejects_incomplete_and_accepts_complete(tmp_path):
+    snapshot = make_snapshot(tmp_path, "org/active")
+    assert remote_agent.verify_snapshot(snapshot, tmp_path) == []
+    (snapshot / "config.json").unlink()
+    assert "config.json is missing" in remote_agent.verify_snapshot(snapshot, tmp_path)
+    make_snapshot(tmp_path, "org/active")
+    blobs = tmp_path / remote_agent.repo_cache_dirname("org/active") / "blobs"
+    blobs.mkdir(parents=True, exist_ok=True)
+    (blobs / "otherrev.incomplete").write_text("partial", encoding="utf-8")
+    assert not any("incomplete" in p for p in remote_agent.verify_snapshot(snapshot, tmp_path))
+    blob = blobs / "abc123blob"
+    blob.write_bytes(b"weights")
+    weight = snapshot / "model.safetensors"
+    weight.unlink()
+    weight.symlink_to(blob)
+    (blobs / "abc123blob.incomplete").write_text("partial", encoding="utf-8")
+    assert any("incomplete" in p for p in remote_agent.verify_snapshot(snapshot, tmp_path))
+
+
+def test_verify_snapshot_rejects_missing_index_shard(tmp_path):
+    import json as json_module
+
+    snapshot = make_snapshot(tmp_path, "org/active")
+    (snapshot / "model.safetensors.index.json").write_text(
+        json_module.dumps(
+            {"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}
+        ),
+        encoding="utf-8",
+    )
+    problems = remote_agent.verify_snapshot(snapshot, tmp_path)
+    assert any("model-00002-of-00002.safetensors" in p for p in problems)
+    (snapshot / "model-00001-of-00002.safetensors").write_bytes(b"x")
+    (snapshot / "model-00002-of-00002.safetensors").write_bytes(b"x")
+    assert not any("shard" in p for p in remote_agent.verify_snapshot(snapshot, tmp_path))
+
+
+def test_cache_usage_measures_disk_for_nonexistent_nested_root(tmp_path):
+    usage = remote_agent.cache_usage(tmp_path / "a" / "b" / "c")
+    assert usage["disk_free_bytes"] is not None
+    assert usage["cache_bytes"] == 0
+
+
+def test_check_disk_budget_names_measured_and_required(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(remote_agent, "DISK_RESERVE_BYTES", 100)
+    with pytest.raises(ValueError, match="insufficient disk: 50 bytes free"):
+        remote_agent.check_disk_budget(
+            free_bytes=50, artifact_bytes=1000, cache_bytes=0,
+            cache_max_bytes=10_000, reserve_bytes=100,
+        )
+    with pytest.raises(ValueError, match="cache budget exceeded"):
+        remote_agent.check_disk_budget(
+            free_bytes=10_000, artifact_bytes=1000, cache_bytes=9_500,
+            cache_max_bytes=10_000, reserve_bytes=100,
+        )
+    with pytest.raises(ValueError, match="could not be measured"):
+        remote_agent.check_disk_budget(
+            free_bytes=None, artifact_bytes=1000, cache_bytes=0,
+            cache_max_bytes=10_000, reserve_bytes=100,
+        )
+    remote_agent.check_disk_budget(
+        free_bytes=150, artifact_bytes=1000, cache_bytes=9_500,
+        cache_max_bytes=10_000, reserve_bytes=100, already_cached=True,
+    )
+
+
+def test_prune_cache_deletes_oldest_inactive_only_and_never_active(tmp_path):
+    import os
+    import time
+
+    active = make_snapshot(tmp_path, "org/active", weight_bytes=50)
+    old = make_snapshot(tmp_path, "org/old", weight_bytes=40)
+    new = make_snapshot(tmp_path, "org/newer", weight_bytes=30)
+    stray = tmp_path / "unrelated"
+    stray.mkdir()
+    (stray / "keep.txt").write_text("keep", encoding="utf-8")
+    for path, stamp in ((old.parent.parent, time.time() - 100), (new.parent.parent, time.time() - 10)):
+        os.utime(path, (stamp, stamp))
+    remote_agent.mark_cache_owned(tmp_path)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=95)
+    assert result["deleted"] == ["org/old"]
+    assert result["freed_bytes"] > 0
+    assert active.exists()
+    assert new.exists()
+    assert not old.exists()
+    assert (stray / "keep.txt").exists()
+    assert result["cache_bytes"] <= 95
+
+
+def test_ensure_snapshot_reuses_complete_cache_without_download(tmp_path):
+    snapshot = make_snapshot(tmp_path, "org/active", revision="rev1")
+    calls = []
+
+    def fake_download(repo, revision):
+        calls.append((repo, revision))
+        return snapshot
+
+    found, hit = remote_agent.ensure_snapshot(
+        "org/active", "rev1", 30, root=tmp_path, download=fake_download
+    )
+    assert found == snapshot
+    assert hit is True
+    assert calls == []
+
+
+def test_ensure_snapshot_retries_after_incomplete_snapshot(tmp_path):
+    calls = []
+
+    def flaky_download(repo, revision):
+        calls.append(1)
+        snapshot = tmp_path / remote_agent.repo_cache_dirname(repo) / "snapshots" / revision
+        snapshot.mkdir(parents=True, exist_ok=True)
+        if len(calls) == 1:
+            (snapshot / "config.json").write_text("{}", encoding="utf-8")
+        else:
+            (snapshot / "config.json").write_text("{}", encoding="utf-8")
+            (snapshot / "tokenizer.json").write_text("{}", encoding="utf-8")
+            (snapshot / "model.safetensors").write_bytes(b"weights")
+        return snapshot
+
+    found, hit = remote_agent.ensure_snapshot(
+        "org/active", "rev1", 20, root=tmp_path, download=flaky_download, attempts=2
+    )
+    assert hit is False
+    assert len(calls) == 2
+    assert remote_agent.verify_snapshot(found, tmp_path) == []
+
+
+def test_ensure_snapshot_fails_after_retries_on_corrupt_download(tmp_path):
+    import pytest
+
+    def bad_download(repo, revision):
+        snapshot = tmp_path / remote_agent.repo_cache_dirname(repo) / "snapshots" / revision
+        snapshot.mkdir(parents=True, exist_ok=True)
+        return snapshot
+
+    with pytest.raises(RuntimeError, match="incomplete"):
+        remote_agent.ensure_snapshot(
+            "org/active", "rev1", 10, root=tmp_path, download=bad_download, attempts=2
+        )
+
+
+def test_redact_strips_tokens_and_bearer_values():
+    text = "failed token=supersecret Authorization: Bearer abc123 api_key=hunter2"
+    redacted = remote_agent.redact(text)
+    assert "supersecret" not in redacted
+    assert "abc123" not in redacted
+    assert "hunter2" not in redacted
+    assert "<redacted>" in redacted
+
+
+def test_check_resource_env_rejects_insufficient_ram_and_vram(monkeypatch):
+    import pytest
+
+    class FakeCuda:
+        @staticmethod
+        def mem_get_info():
+            return 1024, 2048
+
+    class FakeTorch:
+        cuda = FakeCuda
+
+    monkeypatch.setenv("FREEHOST_MIN_RAM_BYTES", str(10**18))
+    monkeypatch.setenv("FREEHOST_MIN_VRAM_BYTES", "4096")
+    with pytest.raises(ValueError, match="RAM:"):
+        remote_agent.check_resource_env(FakeTorch, "cuda")
+    monkeypatch.setenv("FREEHOST_MIN_RAM_BYTES", "1")
+    with pytest.raises(ValueError, match="VRAM:"):
+        remote_agent.check_resource_env(FakeTorch, "cuda")
+    monkeypatch.setenv("FREEHOST_MIN_VRAM_BYTES", "1")
+    remote_agent.check_resource_env(FakeTorch, "cuda")
+
+
+def test_quantization_validation_rejects_without_silent_fallback():
+    import pytest
+
+    validate = remote_agent.validate_quantization
+    validate("fp16", cuda_available=False, compute_capability=None, has_bitsandbytes=False)
+    validate("bnb-4bit", cuda_available=True, compute_capability=7.5, has_bitsandbytes=True)
+    validate("bnb-8bit", cuda_available=True, compute_capability=6.0, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="requires bitsandbytes"):
+        validate("bnb-4bit", cuda_available=True, compute_capability=7.5, has_bitsandbytes=False)
+    with pytest.raises(ValueError, match="requires CUDA"):
+        validate("bnb-8bit", cuda_available=False, compute_capability=None, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="compute capability >= 7.5"):
+        validate("bnb-4bit", cuda_available=True, compute_capability=6.1, has_bitsandbytes=True)
+    with pytest.raises(ValueError, match="unsupported quantization"):
+        validate("gguf", cuda_available=True, compute_capability=9.0, has_bitsandbytes=True)
+
+
+def test_build_load_kwargs_quantized_uses_device_map_without_dtype():
+    captured = {}
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    kwargs = remote_agent.build_load_kwargs("bnb-4bit", "float16-dtype", FakeConfig)
+    assert kwargs["device_map"] == "auto"
+    assert "dtype" not in kwargs and "torch_dtype" not in kwargs
+    assert captured["load_in_4bit"] is True
+    assert captured["bnb_4bit_quant_type"] == "nf4"
+    assert captured["bnb_4bit_use_double_quant"] is True
+
+    kwargs8 = remote_agent.build_load_kwargs("bnb-8bit", "float16-dtype", FakeConfig)
+    assert kwargs8["device_map"] == "auto"
+    assert "dtype" not in kwargs8
+
+    fp16 = remote_agent.build_load_kwargs("fp16", "float16-dtype")
+    assert fp16 == {"dtype": "float16-dtype", "low_cpu_mem_usage": True}
+
+
+def test_cache_accounting_follows_blob_chains_to_shared_cas(tmp_path):
+    cas = tmp_path / "blobs" / "aa" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"x" * 1000)
+    snapshot = make_snapshot(tmp_path, "org/active", weight_bytes=10)
+    blob_link = (
+        tmp_path
+        / remote_agent.repo_cache_dirname("org/active")
+        / "blobs"
+        / "blobhash"
+    )
+    blob_link.parent.mkdir(parents=True, exist_ok=True)
+    blob_link.symlink_to(cas)
+    weight = snapshot / "model.safetensors"
+    weight.unlink()
+    weight.symlink_to(blob_link)
+    remote_agent.mark_cache_owned(tmp_path)
+    usage = remote_agent.cache_usage(tmp_path)
+    assert usage["cache_bytes"] >= 1000
+    assert usage["models"][0]["bytes"] >= 1000
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/other", max_bytes=0)
+    assert result["deleted"] == ["org/active"]
+    assert not cas.exists()
+    assert result["freed_bytes"] >= 1000
+
+
+def test_prune_refuses_unverified_cache_root(tmp_path):
+    make_snapshot(tmp_path, "org/other", weight_bytes=10)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=0)
+    assert result["deleted"] == []
+    assert "refusing to prune" in result["error"]
+    assert (tmp_path / remote_agent.repo_cache_dirname("org/other")).exists()
+
+
+def test_ensure_snapshot_rejects_oversized_artifact_before_pruning(monkeypatch, tmp_path):
+    import pytest
+
+    other = make_snapshot(tmp_path, "org/other", weight_bytes=10)
+    monkeypatch.setattr(remote_agent, "cache_root", lambda: tmp_path)
+    monkeypatch.setattr(remote_agent, "CACHE_MAX_BYTES", 100)
+    calls = []
+    with pytest.raises(ValueError, match="cache budget exceeded"):
+        remote_agent.ensure_snapshot(
+            "org/active", "rev1", 200, root=tmp_path,
+            download=lambda repo, revision: calls.append(1),
+        )
+    assert calls == []
+    assert other.exists()
+
+
+def _link_weight_to_cas(tmp_path, repo, cas):
+    snapshot = make_snapshot(tmp_path, repo, weight_bytes=10)
+    weight = snapshot / "model.safetensors"
+    weight.unlink()
+    weight.symlink_to(cas)
+    return snapshot
+
+
+def test_prune_remeasures_after_shared_cas_and_keeps_referenced_cas(tmp_path):
+    import os
+    import time
+
+    cas = tmp_path / "blobs" / "aa" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"x" * 1000)
+    active = _link_weight_to_cas(tmp_path, "org/active", cas)
+    old = _link_weight_to_cas(tmp_path, "org/old", cas)
+    make_snapshot(tmp_path, "org/newer", weight_bytes=500)
+    for repo, stamp in (("org/old", time.time() - 100), ("org/newer", time.time() - 10)):
+        path = tmp_path / remote_agent.repo_cache_dirname(repo)
+        os.utime(path, (stamp, stamp))
+    remote_agent.mark_cache_owned(tmp_path)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=1100)
+    assert result["deleted"] == ["org/old", "org/newer"]
+    assert cas.exists()
+    assert active.exists()
+    assert not old.exists()
+
+
+def test_prune_keeps_cas_referenced_by_nested_snapshot_file(tmp_path):
+    cas = tmp_path / "blobs" / "bb" / "casfile"
+    cas.parent.mkdir(parents=True)
+    cas.write_bytes(b"y" * 777)
+    active = make_snapshot(tmp_path, "org/active", weight_bytes=10)
+    assets = active / "assets"
+    assets.mkdir()
+    (assets / "tokenizer.bin").symlink_to(cas)
+    make_snapshot(tmp_path, "org/other", weight_bytes=10)
+    remote_agent.mark_cache_owned(tmp_path)
+    result = remote_agent.prune_cache(tmp_path, active_repo="org/active", max_bytes=0)
+    assert result["deleted"] == ["org/other"]
+    assert cas.exists()
+
+
+def test_ensure_snapshot_counts_only_missing_bytes_when_resuming(monkeypatch, tmp_path):
+    repo_dir = tmp_path / remote_agent.repo_cache_dirname("org/active")
+    blobs = repo_dir / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "partialblob").write_bytes(b"x" * 90)
+    monkeypatch.setattr(remote_agent, "cache_root", lambda: tmp_path)
+    monkeypatch.setattr(remote_agent, "CACHE_MAX_BYTES", 150)
+    real_usage = remote_agent.cache_usage
+
+    def fake_usage(root=None):
+        usage = real_usage(root)
+        usage["disk_free_bytes"] = 10**12
+        return usage
+
+    monkeypatch.setattr(remote_agent, "cache_usage", fake_usage)
+
+    def fake_download(repo, revision):
+        return make_snapshot(tmp_path, repo, revision=revision, weight_bytes=100)
+
+    found, hit = remote_agent.ensure_snapshot(
+        "org/active", "rev1", 100, root=tmp_path, download=fake_download
+    )
+    assert hit is False
+    assert found.exists()
+
+
+def test_cache_endpoints_require_token_and_prune_protects_active(monkeypatch, tmp_path):
+    make_snapshot(tmp_path, remote_agent.MODEL, weight_bytes=10)
+    other = make_snapshot(tmp_path, "org/other", weight_bytes=10)
+    remote_agent.mark_cache_owned(tmp_path)
+    monkeypatch.setattr(remote_agent, "cache_root", lambda: tmp_path)
+    with TestClient(remote_agent.app) as client:
+        assert client.get("/cache").status_code == 401
+        status = client.get("/cache", headers=HEADERS)
+        pruned = client.post("/cache/prune", headers=HEADERS, json={"max_bytes": 0})
+    assert status.status_code == 200
+    assert status.json()["active_repo"] == remote_agent.MODEL
+    assert pruned.status_code == 200
+    assert pruned.json()["deleted"] == ["org/other"]
+    assert other.exists() is False

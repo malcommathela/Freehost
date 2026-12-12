@@ -26,7 +26,12 @@ runtime selection, lifecycle, streaming delivery, and compute-provider integrati
 - **Remote agent (`remote_agent.py`):** a standalone FastAPI server uploaded into
   the VM. Loads Transformers models onto CUDA (fp16) or CPU (fp32), streams text
   with `TextIteratorStreamer`, parses `<tool_call>` blocks into OpenAI tool calls,
-  enforces a bearer token, and binds `127.0.0.1`.
+  enforces a bearer token, and binds `127.0.0.1`. It resolves the model to an
+  immutable revision, checks disk/cache budget (pruning inactive cached models
+  oldest-first, never the active one), downloads and verifies the snapshot, then
+  loads it with `local_files_only=True`. Explicit bitsandbytes quantization
+  (`bnb-4bit`/`bnb-8bit`, `device_map="auto"`) fails loudly without CUDA,
+  bitsandbytes, or sufficient compute capability; fp16 is the default.
 - **Hugging Face:** model source. Weights are downloaded to the VM disk and loaded
   into VM RAM/VRAM. They never stream into local RAM.
 
@@ -50,6 +55,7 @@ serve
   -> require_installed + auth check
   -> ensure_session (create if missing, reuse otherwise)
   -> inspect hardware (GPU, VRAM, RAM, disk, Python)
+  -> preflight selected model requirements (artifact+reserve disk, RAM, free VRAM, cache budget)
   -> mint bearer token, write mode-600 env file, upload agent + env
   -> launch agent over a one-shot SSH command (before the tunnel exists)
   -> start tunnel, wait for the local port

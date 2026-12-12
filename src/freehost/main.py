@@ -12,7 +12,14 @@ import httpx
 import uvicorn
 
 from .colab import ColabCLI
-from .config import MODEL_PROFILES, Settings, freehost_config_dir, model_profile
+from .config import (
+    MODEL_PROFILES,
+    Settings,
+    freehost_config_dir,
+    human_bytes,
+    model_profile,
+    requirements_for,
+)
 from .errors import FreeHostError
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -219,6 +226,7 @@ def collect_checks(settings: Settings) -> list[tuple[str, str]]:
         checks.append(("OK", f"local API bind {settings.host} is loopback"))
     else:
         checks.append(("FAIL", f"local API bind {settings.host} is not loopback; FreeHost refuses non-loopback binds"))
+    checks.extend(model_requirement_checks(settings))
     try:
         with httpx.Client(timeout=2.0, trust_env=False) as client:
             response = client.get(f"http://{settings.host}:{settings.port}/health")
@@ -262,11 +270,6 @@ def choose_model(requested: str | None) -> str:
 
 def run_setup(args, settings: Settings) -> int:
     print("FreeHost setup")
-    checks = collect_checks(settings)
-    print_checks(checks)
-    if any(level == "FAIL" for level, _ in checks):
-        print("Fix the FAIL items above, then re-run `freehost setup`. Nothing was changed.")
-        return 1
     model_id = choose_model(args.model)
     profile = model_profile(model_id)
     assert profile is not None
@@ -277,6 +280,11 @@ def run_setup(args, settings: Settings) -> int:
         context_tokens=profile.context_tokens,
         output_tokens=profile.output_tokens,
     )
+    checks = collect_checks(chosen)
+    print_checks(checks)
+    if any(level == "FAIL" for level, _ in checks):
+        print("Fix the FAIL items above, then re-run `freehost setup`. Nothing was changed.")
+        return 1
     api_key = ensure_api_key()
     print(f"Selected model: {model_id} ({profile.hf_id})")
     print(f"Local API key ready at {api_key_path()} (value not shown)")
@@ -296,10 +304,122 @@ def run_setup(args, settings: Settings) -> int:
 
 
 def print_models() -> None:
-    print(f"{'MODEL ID':<34} {'HUGGING FACE':<42} CONTEXT  OUTPUT  CONSUMER")
+    print(
+        f"{'MODEL ID':<34} {'HUGGING FACE':<42} {'PRECISION':<10} {'ARTIFACT':<12} "
+        f"{'MIN VRAM':<12} CONTEXT  OUTPUT  CONSUMER  SOURCE"
+    )
     for model_id, profile in MODEL_PROFILES.items():
         consumer = "yes" if model_id in CONSUMER_MODELS else "no"
-        print(f"{model_id:<34} {profile.hf_id:<42} {profile.context_tokens:<9}{profile.output_tokens:<8}{consumer}")
+        print(
+            f"{model_id:<34} {profile.hf_id:<42} {profile.precision:<10} "
+            f"{human_bytes(profile.artifact_bytes):<12} {human_bytes(profile.min_vram_bytes):<12} "
+            f"{profile.context_tokens:<9}{profile.output_tokens:<8}{consumer:<10} {profile.resources_source}"
+        )
+
+
+def model_requirement_checks(settings: Settings) -> list[tuple[str, str]]:
+    requirements = requirements_for(settings)
+    profile = requirements.profile
+    if not requirements.known:
+        level = "OK" if settings.allow_resource_override else "WARN"
+        detail = (
+            "custom model requirements are unknown; FREEHOST_ALLOW_RESOURCE_OVERRIDE=1 is set, "
+            "so startup proceeds and remote metadata preflight runs before download"
+            if settings.allow_resource_override
+            else "custom model requirements are unknown; startup requires "
+            "FREEHOST_ALLOW_RESOURCE_OVERRIDE=1 (remote metadata preflight then runs before download)"
+        )
+        return [(level, detail)]
+    checks: list[tuple[str, str]] = [
+        (
+            "OK",
+            f"model {profile.model_id} ({requirements.precision}) requires "
+            f"artifact {human_bytes(requirements.artifact_bytes)}, "
+            f"RAM {human_bytes(requirements.min_ram_bytes)}, "
+            f"VRAM {human_bytes(requirements.min_vram_bytes)} [{profile.resources_source}]",
+        )
+    ]
+    if (
+        requirements.artifact_bytes is not None
+        and requirements.artifact_bytes > settings.cache_max_bytes
+    ):
+        checks.append(
+            (
+                "FAIL",
+                f"cache budget {human_bytes(settings.cache_max_bytes)} is smaller than the "
+                f"{human_bytes(requirements.artifact_bytes)} model artifact; raise FREEHOST_CACHE_MAX_BYTES",
+            )
+        )
+    else:
+        checks.append(
+            (
+                "OK",
+                f"cache budget {human_bytes(settings.cache_max_bytes)} with "
+                f"{human_bytes(settings.disk_reserve_bytes)} disk reserve",
+            )
+        )
+    return checks
+
+
+_CACHE_SCRIPT = """
+import json
+import sys
+sys.path.insert(0, "/content/freehost")
+import remote_agent
+{action}
+print("FREEHOST_CACHE_JSON=" + json.dumps(result))
+"""
+
+
+def run_cache(settings: Settings, action: str) -> int:
+    if action == "prune":
+        body = (
+            "result = remote_agent.prune_cache(active_repo=remote_agent.MODEL, "
+            f"max_bytes={settings.cache_max_bytes!r})"
+        )
+    else:
+        body = (
+            "result = remote_agent.cache_usage()\n"
+            f"result['cache_max_bytes'] = {settings.cache_max_bytes!r}\n"
+            "result['active_repo'] = remote_agent.MODEL"
+        )
+    code = _CACHE_SCRIPT.format(action=body)
+    try:
+        result = ColabCLI(settings.colab_bin).exec_python(
+            settings.colab_session, code, timeout=180.0
+        )
+    except FreeHostError as exc:
+        raise SystemExit(
+            f"remote cache {action} failed: {exc}. Is the Colab session running? "
+            "Start FreeHost (freehost start) or check `freehost status`."
+        ) from exc
+    marker = "FREEHOST_CACHE_JSON="
+    payload = None
+    for line in (result.stdout or "").splitlines():
+        if line.strip().startswith(marker):
+            payload = json.loads(line.strip()[len(marker) :])
+    if payload is None:
+        raise SystemExit("remote cache command returned no result; check the Colab session")
+    if action == "prune":
+        if payload.get("error"):
+            print(f"Prune refused: {payload['error']}")
+            return 1
+        deleted = ", ".join(payload.get("deleted") or []) or "none"
+        print(
+            f"Pruned inactive models: {deleted}; freed {human_bytes(payload.get('freed_bytes'))}; "
+            f"cache now {human_bytes(payload.get('cache_bytes'))} "
+            f"(protected active model {payload.get('protected_repo')})"
+        )
+    else:
+        print(
+            f"Remote cache: {human_bytes(payload.get('cache_bytes'))} of "
+            f"{human_bytes(payload.get('cache_max_bytes'))}; "
+            f"disk free {human_bytes(payload.get('disk_free_bytes'))}; "
+            f"active {payload.get('active_repo')}"
+        )
+        for model in payload.get("models") or []:
+            print(f"  {model.get('repo')}: {human_bytes(model.get('bytes'))}")
+    return 0
 
 
 def run() -> None:
@@ -312,6 +432,10 @@ def run() -> None:
     subcommands.add_parser("down", aliases=["stop"], help="stop the managed Colab session")
     subcommands.add_parser("status", help="show Colab session status")
     subcommands.add_parser("models", help="list supported models")
+    cache_parser = subcommands.add_parser("cache", help="inspect or prune the remote model cache")
+    cache_sub = cache_parser.add_subparsers(dest="cache_action", required=True)
+    cache_sub.add_parser("status", help="show remote cache usage")
+    cache_sub.add_parser("prune", help="delete inactive cached models down to the cache budget")
     subcommands.add_parser("doctor", help="check prerequisites and runtime reachability")
     setup_parser = subcommands.add_parser("setup", help="check prerequisites, choose a model, and configure harnesses")
     setup_parser.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
@@ -343,6 +467,9 @@ def run() -> None:
         settings = Settings.from_env()
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+
+    if args.command == "cache":
+        raise SystemExit(run_cache(settings, args.cache_action))
 
     if args.command == "doctor":
         raise SystemExit(run_doctor(settings))
