@@ -176,8 +176,11 @@ with the config; deleting it breaks authentication until setup is re-run.
 
 #### OpenCode inside WSL/Linux
 
-`freehost setup` with no OpenCode flags targets the WSL/Linux config directory
-(`$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`), matching the CLI there:
+OpenCode running inside WSL requires `--opencode-target linux` (or an explicit
+`--opencode-config-dir`); with no flags inside WSL, setup targets the native
+Windows desktop config instead (see next section). The linux target writes the
+WSL/Linux config directory (`$XDG_CONFIG_HOME/opencode` or
+`~/.config/opencode`), matching the CLI there:
 
 ```bash
 freehost setup --opencode-target linux
@@ -321,17 +324,17 @@ reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
 ### Compatibility matrix
 
 | Capability | OpenCode CLI 1.18.35 | OpenCode Desktop | Claude Code 2.1.337 |
-|---|---|---|
-| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | `ANTHROPIC_BASE_URL` |
-| Endpoint used | `/v1/chat/completions` | `/v1/messages` (stream) |
-| Streaming output | Yes, incremental | Yes, incremental |
-| Multi-turn roles | Yes | Yes |
-| Model selection | `provider/model` | `ANTHROPIC_MODEL` |
-| Tool calls | Yes, harness executed `bash` | Yes, harness executed `Bash` |
-| Tool results returned | Yes (OpenAI `role: tool`) | Yes (`tool_result` translated) |
-| Cancellation | Client close stops generation | Client close stops generation |
-| Runtime loss | `503` with reason | `503` with reason |
-| Context-window warning | N/A | Warns for non-Claude IDs |
+|---|---|---|---|
+| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | Desktop server loaded `freehost` from config (V1 shape normalized; V2 shape also loaded); GUI picker unverified | `ANTHROPIC_BASE_URL` |
+| Endpoint used | `/v1/chat/completions` | `/v1/chat/completions` (via desktop server) | `/v1/messages` (stream) |
+| Streaming output | Yes, incremental | Turn completed via desktop server; SSE streaming verified from a Windows client | Yes, incremental |
+| Multi-turn roles | Yes | Yes, tool round-trip (`tool_calls` → tool result → final) via desktop server | Yes |
+| Model selection | `provider/model` | All 5 FreeHost models registered in the desktop server; session model set via its API; picker unverified | `ANTHROPIC_MODEL` |
+| Tool calls | Yes, harness executed `bash` | Yes, desktop server `shell` tool completed; GUI approval click unverified | Yes, harness executed `Bash` |
+| Tool results returned | Yes (OpenAI `role: tool`) | Yes, final answer reported the tool output | Yes (`tool_result` translated) |
+| Cancellation | Client close stops generation | Unverified on desktop | Client close stops generation |
+| Runtime loss | `503` with reason | Unverified on desktop | `503` with reason |
+| Context-window warning | N/A | Unverified on desktop | Warns for non-Claude IDs |
 | Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B | Qwen2.5-3B |
 | Native desktop app (Windows) + WSL backend | — | See [docs/harness-compatibility.md](docs/harness-compatibility.md); CLI results do not count as desktop evidence | — |
 

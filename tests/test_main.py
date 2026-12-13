@@ -186,6 +186,7 @@ def doctor_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("FREEHOST_SSH_KEY", str(key))
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FREEHOST_RUNTIME", "colab")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
     return Settings.from_env()
 
 
@@ -343,6 +344,26 @@ def test_configure_opencode_uses_settings_key_and_normalizes_localhost(tmp_path)
     data = json.loads((config_dir / "opencode.jsonc").read_text())
     assert data["providers"]["freehost"]["settings"]["baseURL"] == "http://127.0.0.1:8787/v1"
     assert (config_dir / "freehost-api-key").read_text() == TEST_KEY
+
+
+def test_configure_opencode_prefers_server_env_key_over_generated_key(tmp_path):
+    config_dir = tmp_path / "opencode"
+    settings = Settings(api_key="env-key-0123456789abcdef")
+    main.configure_opencode(settings, config_dir, None, api_key="generated-key-0123456789")
+    assert (config_dir / "freehost-api-key").read_text() == "env-key-0123456789abcdef"
+
+
+def test_write_opencode_api_key_tightens_permissions_on_unchanged_file(tmp_path):
+    config_dir = tmp_path / "opencode"
+    config_dir.mkdir()
+    target = config_dir / "freehost-api-key"
+    target.write_text(TEST_KEY)
+    if os.name == "posix":
+        os.chmod(target, 0o644)
+    main.write_opencode_api_key(config_dir, TEST_KEY)
+    assert target.read_text() == TEST_KEY
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
 def test_configure_claude_merges_env_and_preserves_settings(tmp_path):
@@ -553,6 +574,7 @@ def test_resolve_windows_target_outside_wsl_or_windows_refuses(tmp_path):
 def test_configure_opencode_command_writes_v1_when_requested(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FREEHOST_RUNTIME", "mock")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
     oc_dir = tmp_path / "oc"
     monkeypatch.setattr(
         "sys.argv",

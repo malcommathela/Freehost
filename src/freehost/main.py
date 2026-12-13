@@ -281,7 +281,9 @@ def detect_opencode_version(data: dict, version: int | None = None) -> int:
 
 
 def resolve_opencode_api_key(settings: Settings, api_key: str | None) -> str:
-    for candidate in (api_key or "", settings.api_key or "", read_api_key_file()):
+    if settings.api_key.strip():
+        return settings.api_key.strip()
+    for candidate in (api_key or "", read_api_key_file()):
         if len(candidate.strip()) >= 16:
             return candidate.strip()
     raise SystemExit(
@@ -290,12 +292,20 @@ def resolve_opencode_api_key(settings: Settings, api_key: str | None) -> str:
     )
 
 
+def make_key_file_private(path: Path) -> None:
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def write_opencode_api_key(config_dir: Path, api_key: str) -> Path:
     path = config_dir / API_KEY_FILE_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
     if path.exists():
         try:
             if path.read_text(encoding="utf-8").strip() == api_key:
+                make_key_file_private(path)
                 return path
         except OSError:
             pass
@@ -304,10 +314,7 @@ def write_opencode_api_key(config_dir: Path, api_key: str) -> Path:
         os.write(descriptor, api_key.encode())
     finally:
         os.close(descriptor)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    make_key_file_private(path)
     return path
 
 
