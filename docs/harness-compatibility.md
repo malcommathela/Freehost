@@ -223,14 +223,50 @@ then start) clears it. Graceful shutdown does not leave this state.
 | Model entries | All supported profile IDs (`MODEL_PROFILES`, including the T4-validated `qwen2.5-3b-instruct-bnb4`, which remains excluded from consumer setup defaults) with each profile's context/output limits and `tools: true`. Select the model the server is actually running. |
 | Networking | Loopback-only binding unchanged (`127.0.0.1` default, non-loopback refused). Setup prints a `curl http://127.0.0.1:<port>/health` probe to run from the host running OpenCode. |
 
-### Desktop validation status
+### Desktop validation performed (2026-12-13)
+
+Environment: Windows 11, native OpenCode Desktop **2.5.1** (Electron 44.9.1),
+WSL2 Ubuntu (kernel 6.6.87.2-microsoft-standard-WSL2) with
+`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`, FreeHost from the
+issue #22 branch running in WSL, `google-colab-cli` 0.8.1, Colab T4,
+`Qwen/Qwen2.5-3B-Instruct` fp16 (32768 context / 2048 output).
+
+What was verified through the desktop app's own embedded server
+(`opencode-cli` 2.5.1, the process the GUI drives):
+
+| Check | Result |
+|---|---|
+| WSL `freehost configure opencode` auto-discovery | Resolved `/mnt/c/Users/<user>/.config/opencode` with no explicit path; existing V1-shaped config preserved, provider rewritten with `{file:freehost-api-key}`, all 5 supported models listed, default model set, backup written |
+| Key file | `freehost-api-key` beside the config is byte-identical to the WSL FreeHost key; the desktop server reports a resolved non-empty `apiKey` (never printed) |
+| V2 shape in desktop server | Temporarily writing the V2 `providers` shape loaded identically (native package, resolved key); the original file was then restored byte-identical (sha256 verified) |
+| Model registry | Desktop server `/api/model` lists all 5 FreeHost model IDs |
+| Session + model selection | Session created in a temp workspace; model set to `freehost/qwen2.5-3b-instruct` via the desktop server API |
+| Coding/tool prompt | Prompt requiring a shell call: assistant emitted `tool-calls`, the `shell` tool completed, the final assistant message reported the exact output, session outcome `succeeded` |
+| Auth at the WSL API | WSL FreeHost log shows `POST /v1/chat/completions` 200 responses for the desktop server's requests (401 without a key, from earlier probes); no credential values in logs or output |
+| Streaming from Windows | `POST /v1/chat/completions` with `stream:true` from PowerShell-side client returned 200 with incremental SSE `data:` chunks |
+| Loopback forwarding | Windows `curl.exe http://127.0.0.1:8787/health` and `/v1/models` reached the WSL-bound server under mirrored networking. NAT mode was not retested on this machine; the NAT localhost-forwarding statement above rests on Microsoft's documentation |
+
+What was **not** verified (GUI acceptance steps remain open):
+
+- Driving the graphical UI itself — opening a workspace, selecting the model
+  in the picker, typing the prompt, and clicking tool approval — was blocked
+  in this session: the desktop app is single-instance (an isolated second
+  instance with redirected `APPDATA`/`LOCALAPPDATA`/`XDG_CONFIG_HOME` and a
+  CDP debug port was absorbed by the running instance), and the Windows
+  session was locked (`Enter your PIN` screen; UI Automation exposed only
+  the top-level window, not renderer content). No human was present to
+  unlock it.
+- No permission prompt was observed during the API-driven turn (the shell
+  action was allowed by the then-current ruleset), so an approval click in
+  the GUI is unproven.
+- Fresh-config V2 generation is covered by automated tests; the desktop
+  server loaded both the preserved V1 shape and a written V2 shape, but a
+  first-run desktop profile was not launched.
 
 CLI evidence above (OpenCode 1.18.35) does **not** count as desktop-app
-evidence. The acceptance test for this issue — native OpenCode Desktop,
-real workspace, model picker selection, a coding prompt, an approved tool
-action, streaming + auth verified in WSL FreeHost logs, with exact app
-version, WSL networking mode and model configuration recorded — is tracked
-in the issue #22 PR description and updated in this section once run.
+evidence, and the server-API evidence above is not a substitute for the GUI
+steps. Re-running those steps from an unlocked desktop session closes the
+remaining acceptance criteria.
 
 ## Responsibility split
 
