@@ -15,6 +15,15 @@ Claude Code both complete real tool-executing turns against it. See
 [Verified against a real runtime](#verified-against-a-real-runtime) and the
 [compatibility matrix](#compatibility-matrix) for exact versions and limits.
 
+<p align="center"><img src="assets/screenshots/opencode-desktop.png" alt="Native OpenCode Desktop on Windows running a session against the WSL-hosted FreeHost Qwen2.5-3B model: the shell tool executed echo freehost-gui-tool-ok and the model reported the output" width="860"></p>
+
+The screenshot above is the native Windows OpenCode Desktop app driving a real
+session against the WSL2-hosted FreeHost backend (mirrored networking,
+`Qwen/Qwen2.5-3B-Instruct` FP16 on a Colab T4): the model called the shell tool,
+the tool executed, and the exact output came back. See
+[the validated desktop workflow](#native-opencode-desktop-on-windows-freehost-in-wsl2)
+below for setup and the exact evidence/limits.
+
 ## Product boundary
 
 FreeHost is a model backend and compute-orchestration layer for existing AI
@@ -219,6 +228,28 @@ curl.exe http://127.0.0.1:8787/health
 
 Do not bind FreeHost to `0.0.0.0` to work around forwarding problems; if the
 probe fails, check the WSL networking mode/firewall rules instead.
+
+<p align="center"><img src="assets/screenshots/opencode-desktop-session.png" alt="OpenCode Desktop session where the FreeHost Qwen2.5-3B model used the write tool to create greeting.txt in the workspace and confirmed its contents" width="860"></p>
+
+Validated desktop workflow (2026-12-13, OpenCode Desktop 2.5.1, WSL2 mirrored
+networking, Qwen2.5-3B FP16 on Colab T4):
+
+- `freehost setup` from WSL auto-discovered the Windows config directory and
+  wrote the FreeHost provider with a `{file:freehost-api-key}` reference; the
+  key file sits beside `opencode.jsonc` and is never printed.
+- The desktop model picker listed the FreeHost models (`32K context, Text,
+  Tools`); Qwen2.5-3B was selected in the picker.
+- Real prompts completed with streaming responses, including shell-tool and
+  write-tool turns whose outputs were reported back in the app.
+- Requests reached the WSL FreeHost API authenticated (`POST
+  /v1/chat/completions` 200 in the WSL log; 401 without/with a wrong key),
+  over the loopback-only bind (`127.0.0.1`).
+- Honest limits: the tested actions were auto-allowed by the default ruleset,
+  so **no approval prompt appeared** — approval-click behaviour is unverified.
+  The FP16 and BNB4 3B entries also share the same picker display name
+  (`Qwen/Qwen2.5-3B-Instruct`), a known unresolved naming issue. Full evidence
+  and blockers are recorded in
+  [docs/harness-compatibility.md](docs/harness-compatibility.md).
 
 ### OpenCode
 
