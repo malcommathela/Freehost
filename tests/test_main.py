@@ -186,6 +186,7 @@ def doctor_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("FREEHOST_SSH_KEY", str(key))
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FREEHOST_RUNTIME", "colab")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
     return Settings.from_env()
 
 
@@ -212,6 +213,9 @@ def test_doctor_fails_without_colab_cli(monkeypatch, tmp_path, capsys):
     assert "uv tool install google-colab-cli" in capsys.readouterr().out
 
 
+TEST_KEY = "test-api-key-0123456789abcdef"
+
+
 def test_configure_opencode_merges_preserves_and_backs_up(tmp_path):
     config_dir = tmp_path / "opencode"
     config_dir.mkdir()
@@ -220,21 +224,25 @@ def test_configure_opencode_merges_preserves_and_backs_up(tmp_path):
     target.write_text(json.dumps(seed))
     settings = Settings()
 
-    main.configure_opencode(settings, config_dir, "qwen3-4b-instruct-2507")
+    main.configure_opencode(settings, config_dir, "qwen3-4b-instruct-2507", api_key=TEST_KEY)
 
     data = json.loads(target.read_text())
     assert data["theme"] == "dark"
     assert data["provider"]["other"] == {"npm": "x"}
     assert data["model"] == "freehost/qwen3-4b-instruct-2507"
     models = data["provider"]["freehost"]["models"]
-    assert set(models) == {"qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct"}
+    assert set(models) == set(main.OPENCODE_MODELS)
     assert models["qwen3-4b-instruct-2507"]["limit"] == {"context": 32768, "output": 2048}
+    assert data["provider"]["freehost"]["options"]["apiKey"] == "{file:freehost-api-key}"
+    assert TEST_KEY not in target.read_text()
+    assert (config_dir / "freehost-api-key").read_text() == TEST_KEY
     backup = config_dir / "opencode.jsonc.freehost.bak"
     assert json.loads(backup.read_text()) == seed
 
     after_first = target.read_bytes()
-    main.configure_opencode(settings, config_dir, "qwen3-4b-instruct-2507")
+    main.configure_opencode(settings, config_dir, "qwen3-4b-instruct-2507", api_key=TEST_KEY)
     assert target.read_bytes() == after_first
+    assert (config_dir / "freehost-api-key").read_text() == TEST_KEY
     assert json.loads(backup.read_text()) == seed
 
 
@@ -242,7 +250,7 @@ def test_configure_opencode_detects_v2_providers(tmp_path):
     config_dir = tmp_path / "opencode"
     config_dir.mkdir()
     (config_dir / "opencode.jsonc").write_text(json.dumps({"providers": {"keep": {}}}))
-    main.configure_opencode(Settings(), config_dir, None)
+    main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY)
     data = json.loads((config_dir / "opencode.jsonc").read_text())
     assert data["providers"]["keep"] == {}
     assert data["providers"]["freehost"]["compatibility"] == {"maxTokensField": "max_tokens"}
@@ -255,8 +263,107 @@ def test_configure_opencode_refuses_unparseable_config(tmp_path):
     target = config_dir / "opencode.jsonc"
     target.write_text("{ not json")
     with pytest.raises(SystemExit, match="refusing to modify"):
-        main.configure_opencode(Settings(), config_dir, None)
+        main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY)
     assert target.read_text() == "{ not json"
+    assert not (config_dir / "freehost-api-key").exists()
+
+
+def test_configure_opencode_fresh_config_defaults_to_v2(tmp_path):
+    config_dir = tmp_path / "opencode"
+    main.configure_opencode(Settings(), config_dir, "qwen2.5-3b-instruct", api_key=TEST_KEY)
+    data = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert data["$schema"] == "https://opencode.ai/config.json"
+    assert "provider" not in data
+    provider = data["providers"]["freehost"]
+    assert provider["package"] == "@opencode/ai/providers/openai-compatible"
+    assert provider["settings"] == {
+        "baseURL": "http://127.0.0.1:8787/v1",
+        "apiKey": "{file:freehost-api-key}",
+    }
+    from freehost.config import MODEL_PROFILES
+
+    assert set(provider["models"]) == set(MODEL_PROFILES)
+    for model_id, profile in MODEL_PROFILES.items():
+        entry = provider["models"][model_id]
+        assert entry["limit"] == {"context": profile.context_tokens, "output": profile.output_tokens}
+        assert entry["capabilities"] == {
+            "tools": True,
+            "input": ["text"],
+            "output": ["text"],
+            "temperature": True,
+        }
+    assert data["model"] == "freehost/qwen2.5-3b-instruct"
+
+
+def test_configure_opencode_explicit_version_overrides_detection(tmp_path):
+    config_dir = tmp_path / "opencode"
+    config_dir.mkdir()
+    (config_dir / "opencode.jsonc").write_text(json.dumps({"provider": {"keep": {}}}))
+    main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY, version=2)
+    data = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert data["provider"]["keep"] == {}
+    assert "freehost" in data["providers"]
+
+    v1_dir = tmp_path / "v1"
+    main.configure_opencode(Settings(), v1_dir, None, api_key=TEST_KEY, version=1)
+    v1_data = json.loads((v1_dir / "opencode.jsonc").read_text())
+    assert "providers" not in v1_data
+    assert v1_data["provider"]["freehost"]["npm"] == "@ai-sdk/openai-compatible"
+    assert v1_data["provider"]["freehost"]["options"]["apiKey"] == "{file:freehost-api-key}"
+    entry = v1_data["provider"]["freehost"]["models"]["qwen2.5-3b-instruct-bnb4"]
+    assert entry["tool_call"] is True
+    assert entry["limit"] == {"context": 32768, "output": 2048}
+
+
+def test_configure_opencode_both_shapes_prefers_v2(tmp_path):
+    config_dir = tmp_path / "opencode"
+    config_dir.mkdir()
+    (config_dir / "opencode.jsonc").write_text(
+        json.dumps({"provider": {"keep-v1": {}}, "providers": {"keep-v2": {}}})
+    )
+    main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY)
+    data = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert data["provider"]["keep-v1"] == {}
+    assert data["providers"]["keep-v2"] == {}
+    assert "freehost" in data["providers"]
+
+
+def test_configure_opencode_without_key_refuses_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path / "freehost"))
+    config_dir = tmp_path / "opencode"
+    with pytest.raises(SystemExit, match="without a FreeHost API key"):
+        main.configure_opencode(Settings(), config_dir, None)
+    assert not (config_dir / "opencode.jsonc").exists()
+    assert not (config_dir / "freehost-api-key").exists()
+
+
+def test_configure_opencode_uses_settings_key_and_normalizes_localhost(tmp_path):
+    config_dir = tmp_path / "opencode"
+    settings = Settings(host="localhost", api_key=TEST_KEY)
+    main.configure_opencode(settings, config_dir, None)
+    data = json.loads((config_dir / "opencode.jsonc").read_text())
+    assert data["providers"]["freehost"]["settings"]["baseURL"] == "http://127.0.0.1:8787/v1"
+    assert (config_dir / "freehost-api-key").read_text() == TEST_KEY
+
+
+def test_configure_opencode_prefers_server_env_key_over_generated_key(tmp_path):
+    config_dir = tmp_path / "opencode"
+    settings = Settings(api_key="env-key-0123456789abcdef")
+    main.configure_opencode(settings, config_dir, None, api_key="generated-key-0123456789")
+    assert (config_dir / "freehost-api-key").read_text() == "env-key-0123456789abcdef"
+
+
+def test_write_opencode_api_key_tightens_permissions_on_unchanged_file(tmp_path):
+    config_dir = tmp_path / "opencode"
+    config_dir.mkdir()
+    target = config_dir / "freehost-api-key"
+    target.write_text(TEST_KEY)
+    if os.name == "posix":
+        os.chmod(target, 0o644)
+    main.write_opencode_api_key(config_dir, TEST_KEY)
+    assert target.read_text() == TEST_KEY
+    if os.name == "posix":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
 def test_configure_claude_merges_env_and_preserves_settings(tmp_path):
@@ -321,6 +428,9 @@ def test_setup_writes_configs_without_printing_key(monkeypatch, tmp_path, capsys
     assert key not in out
     oc_data = json.loads((oc_dir / "opencode.jsonc").read_text())
     assert oc_data["model"] == "freehost/qwen2.5-coder-3b-instruct"
+    assert oc_data["providers"]["freehost"]["settings"]["apiKey"] == "{file:freehost-api-key}"
+    assert key not in (oc_dir / "opencode.jsonc").read_text()
+    assert (oc_dir / "freehost-api-key").read_text() == key
     cl_data = json.loads((cl_dir / "settings.json").read_text())
     assert cl_data["env"]["ANTHROPIC_MODEL"] == "qwen2.5-coder-3b-instruct"
     assert cl_data["env"]["ANTHROPIC_AUTH_TOKEN"] == key
@@ -364,3 +474,121 @@ def test_start_loads_api_key_file_into_env(monkeypatch, tmp_path):
     monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
     main.run()
     assert seen["env_key"] == "file-key-0123456789abcdef"
+
+
+def test_is_wsl_detects_osrelease_and_env():
+    assert main.is_wsl({}, "5.15.90.1-microsoft-standard-WSL2")
+    assert main.is_wsl({"WSL_DISTRO_NAME": "Ubuntu"}, "Linux generic")
+    assert not main.is_wsl({}, "6.8.0-generic")
+
+
+def test_normalize_opencode_path_converts_between_windows_and_wsl():
+    converted = main.normalize_opencode_path(r"C:\Users\alice\.config\opencode", os_name="posix")
+    assert str(converted).replace("\\", "/") == "/mnt/c/Users/alice/.config/opencode"
+    converted_back = main.normalize_opencode_path("/mnt/c/Users/alice/.config/opencode", os_name="nt")
+    assert str(converted_back) == r"C:\Users\alice\.config\opencode"
+
+
+def test_resolve_opencode_config_dir_native_uses_xdg_then_home(tmp_path):
+    home = tmp_path / "home"
+    resolved = main.resolve_opencode_config_dir(
+        None, "linux", environ={}, home=home, os_name="posix", osrelease="6.8.0-generic"
+    )
+    assert resolved == home / ".config" / "opencode"
+    resolved = main.resolve_opencode_config_dir(
+        None,
+        "linux",
+        environ={"XDG_CONFIG_HOME": str(tmp_path / "xdg")},
+        home=home,
+        os_name="posix",
+        osrelease="6.8.0-generic",
+    )
+    assert resolved == tmp_path / "xdg" / "opencode"
+
+
+def test_resolve_opencode_config_dir_explicit_wins(tmp_path):
+    resolved = main.resolve_opencode_config_dir(
+        r"D:\cfg\opencode", "windows", environ={}, home=tmp_path, os_name="posix", osrelease="x"
+    )
+    assert str(resolved).replace("\\", "/") == "/mnt/d/cfg/opencode"
+
+
+def make_windows_profile(mnt_root, name, with_config=False):
+    profile = mnt_root / "Users" / name
+    if with_config:
+        (profile / ".config" / "opencode").mkdir(parents=True)
+    else:
+        profile.mkdir(parents=True)
+    return profile
+
+
+def test_resolve_wsl_windows_desktop_picks_profile_with_existing_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "windows_env", lambda name: "")
+    make_windows_profile(tmp_path, "alice")
+    bob = make_windows_profile(tmp_path, "bob", with_config=True)
+    make_windows_profile(tmp_path, "Public")
+    resolved = main.resolve_opencode_config_dir(
+        None, "auto", environ={}, home=tmp_path, os_name="posix", osrelease="microsoft-standard-WSL2", mnt_root=tmp_path
+    )
+    assert resolved == bob / ".config" / "opencode"
+
+
+def test_resolve_wsl_windows_desktop_uses_windows_username_hint(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "windows_env", lambda name: "carol" if name == "USERNAME" else "")
+    make_windows_profile(tmp_path, "alice")
+    carol = make_windows_profile(tmp_path, "carol")
+    resolved = main.resolve_opencode_config_dir(
+        None, "windows", environ={}, home=tmp_path, os_name="posix", osrelease="microsoft", mnt_root=tmp_path
+    )
+    assert resolved == carol / ".config" / "opencode"
+
+
+def test_resolve_wsl_windows_desktop_uses_windows_xdg(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        main, "windows_env", lambda name: r"C:\xdg" if name == "XDG_CONFIG_HOME" else ""
+    )
+    make_windows_profile(tmp_path, "alice", with_config=True)
+    resolved = main.resolve_opencode_config_dir(
+        None, "auto", environ={}, home=tmp_path, os_name="posix", osrelease="microsoft", mnt_root=tmp_path
+    )
+    assert str(resolved).replace("\\", "/") == "/mnt/c/xdg/opencode"
+
+
+def test_resolve_wsl_windows_desktop_ambiguous_refuses(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "windows_env", lambda name: "")
+    make_windows_profile(tmp_path, "alice")
+    make_windows_profile(tmp_path, "bob")
+    with pytest.raises(SystemExit, match="--opencode-config-dir"):
+        main.resolve_opencode_config_dir(
+            None, "auto", environ={}, home=tmp_path, os_name="posix", osrelease="microsoft", mnt_root=tmp_path
+        )
+
+
+def test_resolve_windows_target_outside_wsl_or_windows_refuses(tmp_path):
+    with pytest.raises(SystemExit, match="--opencode-config-dir"):
+        main.resolve_opencode_config_dir(
+            None, "windows", environ={}, home=tmp_path, os_name="posix", osrelease="6.8.0-generic"
+        )
+
+
+def test_configure_opencode_command_writes_v1_when_requested(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("FREEHOST_RUNTIME", "mock")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
+    oc_dir = tmp_path / "oc"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "freehost", "configure", "opencode",
+            "--config-dir", str(oc_dir), "--version", "1",
+            "--model", "qwen2.5-3b-instruct-bnb4",
+        ],
+    )
+    main.run()
+    out = capsys.readouterr().out
+    key = (tmp_path / "api-key").read_text()
+    assert key not in out
+    data = json.loads((oc_dir / "opencode.jsonc").read_text())
+    assert data["model"] == "freehost/qwen2.5-3b-instruct-bnb4"
+    assert data["provider"]["freehost"]["npm"] == "@ai-sdk/openai-compatible"
+    assert (oc_dir / "freehost-api-key").read_text() == key

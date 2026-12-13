@@ -7,7 +7,7 @@
       "name": "FreeHost",
       "options": {
         "baseURL": "http://127.0.0.1:8787/v1",
-        "apiKey": "freehost-local"
+        "apiKey": "{file:freehost-api-key}"
       },
       "models": {
         "qwen2.5-1.5b-instruct": {
@@ -51,6 +51,19 @@
         },
         "qwen2.5-coder-3b-instruct": {
           "name": "Qwen2.5 Coder 3B Instruct (Colab)",
+          "limit": {
+            "context": 32768,
+            "output": 2048
+          },
+          "tool_call": true,
+          "attachment": false,
+          "modalities": {
+            "input": ["text"],
+            "output": ["text"]
+          }
+        },
+        "qwen2.5-3b-instruct-bnb4": {
+          "name": "Qwen2.5 3B Instruct bnb-4bit (Colab)",
           "limit": {
             "context": 32768,
             "output": 2048
