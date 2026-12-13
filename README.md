@@ -141,17 +141,88 @@ settings (previous file saved as `opencode.jsonc.freehost.bak`), Claude Code
 settings merge into the `env` block of `~/.claude/settings.json`. It is safe to
 re-run. The API key is stored at `~/.config/freehost/api-key` and never printed;
 harness requests must present it (`freehost start` loads it automatically).
-On Windows, point the OpenCode config at your Windows profile, e.g.
-`freehost setup --opencode-config-dir /mnt/c/Users/<you>/.config/opencode`.
 To stop everything: `freehost stop` (alias `down`) stops the server-side
 session handling via the CLI, and Ctrl-C/`freehost down` releases the Colab
 session; restore a harness config from its `.freehost.bak` file to uninstall.
 
+OpenCode configuration location and format:
+
+- The global config is `~/.config/opencode/opencode.jsonc` on Linux, macOS and
+  Windows (`%USERPROFILE%\.config\opencode` on Windows); if `XDG_CONFIG_HOME`
+  is set for the OpenCode process, it is `$XDG_CONFIG_HOME/opencode` instead.
+  The desktop app and CLI read the same global config directory their own
+  process sees — an environment variable set only inside WSL is **not** visible
+  to a desktop app launched from Windows.
+- A missing or empty config gets the current V2 `providers` schema. An existing
+  V1-shaped config (`provider`) keeps its shape so older OpenCode 1.x CLI
+  installs sharing the same file keep working (OpenCode 2 also reads V1
+  configs); pass `--opencode-version 2` (setup) / `--version 2` (configure) to
+  write V2 into such a file, or `--opencode-version 1` / `--version 1` to force
+  the legacy shape on a fresh config. When both shapes are present, the new
+  `providers` entry wins and the legacy entry is left in place.
+- The provider lists every supported model ID (see
+  [Supported models](#supported-models)) with the profile's context/output
+  limits and `tools: true`. The server serves one model per process, so select
+  the model FreeHost is actually running (e.g. `FREEHOST_MODEL_ID`).
+
+API-key delivery across the WSL/Windows boundary: the generated config never
+contains the key and never references a WSL-only environment variable. Setup
+writes the key to a sibling file, `freehost-api-key`, inside the OpenCode
+config directory it writes, and the provider setting is
+`"apiKey": "{file:freehost-api-key}"` — OpenCode substitutes the file's
+contents (resolved relative to the config file) when the desktop/CLI process
+loads the config. The key value is never printed or logged. Keep that file
+with the config; deleting it breaks authentication until setup is re-run.
+
+#### OpenCode inside WSL/Linux
+
+`freehost setup` with no OpenCode flags targets the WSL/Linux config directory
+(`$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`), matching the CLI there:
+
+```bash
+freehost setup --opencode-target linux
+# or explicitly:
+freehost setup --opencode-config-dir ~/.config/opencode
+```
+
+#### Native OpenCode Desktop on Windows, FreeHost in WSL2
+
+Run setup from WSL without `--opencode-config-dir`: auto-detection finds the
+Windows user profile whose `.config/opencode` the desktop app uses (honouring
+the Windows `XDG_CONFIG_HOME` when set, then the single profile that already
+has an OpenCode config, then the Windows username). If several user profiles
+exist and the choice is ambiguous, setup refuses and asks for the explicit
+path instead of guessing:
+
+```bash
+freehost setup   # in WSL: auto-detects the Windows desktop config dir
+# explicit form, if auto-detection cannot decide:
+freehost setup --opencode-config-dir /mnt/c/Users/<you>/.config/opencode
+# Windows-style paths are accepted too:
+freehost setup --opencode-config-dir 'C:\Users\<you>\.config\opencode'
+```
+
+Verify WSL-to-Windows loopback forwarding before launching the app: FreeHost
+binds `127.0.0.1` only, and in both supported WSL2 networking modes a Windows
+app reaching `127.0.0.1:<port>` reaches the WSL-bound server — NAT mode forwards
+localhost connections to WSL2, and mirrored mode shares the host loopback
+interface. Use `127.0.0.1`, not `localhost`, in the provider URL: mirrored mode
+does not forward the IPv6 `::1` loopback, and `localhost` may resolve to `::1`
+first. From PowerShell:
+
+```powershell
+curl.exe http://127.0.0.1:8787/health
+```
+
+Do not bind FreeHost to `0.0.0.0` to work around forwarding problems; if the
+probe fails, check the WSL networking mode/firewall rules instead.
+
 ### OpenCode
 
 OpenCode 1.x uses the `provider` map; OpenCode 2 uses `providers`. Both are in
-`examples/`. Merge the one that matches your installed version into
-`~/.config/opencode/opencode.jsonc` and keep the rest of the file. OpenCode 1.x:
+`examples/`. `freehost setup` / `freehost configure opencode` write the right
+shape for you (V2 by default); merge manually only if you prefer editing by
+hand, keeping the rest of an existing file. OpenCode 1.x (legacy):
 
 ```jsonc
 {
@@ -163,7 +234,7 @@ OpenCode 1.x uses the `provider` map; OpenCode 2 uses `providers`. Both are in
       "name": "FreeHost",
       "options": {
         "baseURL": "http://127.0.0.1:8787/v1",
-        "apiKey": "freehost-local"
+        "apiKey": "{file:freehost-api-key}"
       },
       "models": {
         "qwen2.5-1.5b-instruct": {
@@ -187,7 +258,7 @@ OpenCode 2:
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
         "baseURL": "http://127.0.0.1:8787/v1",
-        "apiKey": "freehost-local"
+        "apiKey": "{file:freehost-api-key}"
       },
       "models": {
         "qwen2.5-1.5b-instruct": {
@@ -200,10 +271,14 @@ OpenCode 2:
 ```
 
 Config reloads live. Run `/models`, pick `FreeHost`, and use it normally. The
-`apiKey` value is ignored by FreeHost; it exists only because the provider package
-expects a credential field.
+`{file:freehost-api-key}` reference reads the real API key from the sibling
+`freehost-api-key` file that setup writes; when merging an example by hand,
+create that file next to `opencode.jsonc` containing only the key. A
+`{env:FREEHOST_API_KEY}` reference would only work when the variable happens
+to be set in the OpenCode process's own environment, which is not the case
+for a Windows desktop app launched outside WSL.
 
-Verified with OpenCode 1.18.35: `opencode run -m
+Verified with the OpenCode CLI 1.18.35: `opencode run -m
 freehost/qwen2.5-1.5b-instruct "..."` returned a real completion in 18.8 s, and a
 bash-tool turn against Qwen2.5-3B ran `echo opencode-3b-tool` and reported the
 output in 31.4 s. Requests appear in the FreeHost log as
@@ -216,10 +291,13 @@ Claude Code speaks the Anthropic Messages API, which FreeHost serves at
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
-export ANTHROPIC_AUTH_TOKEN=freehost-local
+export ANTHROPIC_AUTH_TOKEN="$(cat ~/.config/freehost/api-key)"
 export ANTHROPIC_MODEL=qwen2.5-1.5b-instruct
 claude
 ```
+
+(`freehost setup` writes these values, including the real key, into
+`~/.claude/settings.json` for you.)
 
 `examples/claude-code.env` contains the full set, including
 `ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
@@ -242,7 +320,7 @@ reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
 
 ### Compatibility matrix
 
-| Capability | OpenCode 1.18.35 | Claude Code 2.1.337 |
+| Capability | OpenCode CLI 1.18.35 | OpenCode Desktop | Claude Code 2.1.337 |
 |---|---|---|
 | Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | `ANTHROPIC_BASE_URL` |
 | Endpoint used | `/v1/chat/completions` | `/v1/messages` (stream) |
@@ -254,7 +332,8 @@ reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
 | Cancellation | Client close stops generation | Client close stops generation |
 | Runtime loss | `503` with reason | `503` with reason |
 | Context-window warning | N/A | Warns for non-Claude IDs |
-| Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B |
+| Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B | Qwen2.5-3B |
+| Native desktop app (Windows) + WSL backend | — | See [docs/harness-compatibility.md](docs/harness-compatibility.md); CLI results do not count as desktop evidence | — |
 
 Tool calls are parsed from the model's `<tool_call>` block and emitted as one
 OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation

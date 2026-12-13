@@ -178,6 +178,60 @@ Known wart: hard-killing the local server can leave a stale server-side SSH
 session (HTTP 429 on the next start); recreating the session (`freehost down`
 then start) clears it. Graceful shutdown does not leave this state.
 
+## OpenCode Desktop on Windows with a WSL2 backend (issue #22)
+
+### Investigation (official sources)
+
+- Global config location: OpenCode reads `~/.config/opencode/opencode.json(c)`
+  and, when `XDG_CONFIG_HOME` is set for that process,
+  `$XDG_CONFIG_HOME/opencode/opencode.json(c)`, on all platforms including
+  Windows (`%USERPROFILE%\.config\opencode`); it does not use `%APPDATA%` for
+  the user config. The desktop app shares this discovery.
+  (https://opencode.ai/docs/config)
+- Provider schema: current OpenCode uses the plural `providers` map with
+  `"package": "@opencode/ai/providers/openai-compatible"` and package
+  `settings` (`baseURL`, `apiKey`); models carry `limit` and
+  `capabilities.tools`. The hosted V2 docs are the source of truth; the V1
+  schema at `https://opencode.ai/config.json` still accepts deprecated fields.
+  (https://opencode.ai/docs/providers)
+- V1/V2 coexistence: V2 normalizes supported V1 fields in memory without
+  rewriting the file, and when both forms set the same value a valid native
+  V2 value wins. (`https://opencode.ai/docs/migrate-v1`)
+- Config variable substitution: `{env:NAME}` (empty string when unset **in
+  the OpenCode process**) and `{file:path}` (relative to the config file
+  directory, `~/` or absolute paths allowed; file contents trimmed) are both
+  supported in config strings. (https://opencode.ai/docs/config)
+- WSL2 networking: in NAT mode (the default), localhost connections from a
+  Windows app are forwarded to WSL2, so a server bound to `127.0.0.1` inside
+  WSL is reachable at `http://127.0.0.1:<port>` from Windows. In mirrored
+  mode the interfaces are shared and `127.0.0.1` works from both sides, but
+  `::1` is not supported for host<->guest loopback, so `localhost` (which may
+  resolve to `::1` first) must not be used as the provider host. Neither mode
+  requires binding `0.0.0.0`.
+  (https://learn.microsoft.com/en-us/windows/wsl/networking)
+
+### Implementation decisions
+
+| Decision | Behaviour |
+|---|---|
+| Fresh/missing config | OpenCode V2 `providers` schema, always. A missing config never silently selects V1. |
+| Existing V1-shaped config (`provider`, no `providers`) | Preserved in V1 shape (backward compatibility with older CLI installs sharing the file); use `--opencode-version 2` / `--version 2` to force V2. |
+| Both shapes present | V2 entry written; V1 entry left untouched (V2 precedence). |
+| Explicit version flag | `--opencode-version {1,2}` on `setup`, `--version {1,2}` on `configure opencode`, overrides detection. |
+| Windows desktop discovery from WSL | `--opencode-target windows` (or `auto` inside WSL): Windows `XDG_CONFIG_HOME` if the Windows environment sets it, else the single user profile under `/mnt/c/Users` that already has `.config/opencode`, else the profile matching the Windows username, else the single non-system profile. Ambiguity refuses with instructions instead of guessing. `--opencode-config-dir` accepts `/mnt/c/...` and `C:\...` paths. |
+| API-key delivery | Setup writes the key (never printed/logged, never embedded in `opencode.jsonc`) to `freehost-api-key` beside the config it writes and references it as `{file:freehost-api-key}`. This works for a native Windows desktop process that shares no environment with WSL. Configuring without any resolvable key refuses and writes nothing. |
+| Model entries | All supported profile IDs (`MODEL_PROFILES`, including the T4-validated `qwen2.5-3b-instruct-bnb4`, which remains excluded from consumer setup defaults) with each profile's context/output limits and `tools: true`. Select the model the server is actually running. |
+| Networking | Loopback-only binding unchanged (`127.0.0.1` default, non-loopback refused). Setup prints a `curl http://127.0.0.1:<port>/health` probe to run from the host running OpenCode. |
+
+### Desktop validation status
+
+CLI evidence above (OpenCode 1.18.35) does **not** count as desktop-app
+evidence. The acceptance test for this issue — native OpenCode Desktop,
+real workspace, model picker selection, a coding prompt, an approved tool
+action, streaming + auth verified in WSL FreeHost logs, with exact app
+version, WSL networking mode and model configuration recorded — is tracked
+in the issue #22 PR description and updated in this section once run.
+
 ## Responsibility split
 
 | Concern | Owner |
