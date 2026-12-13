@@ -4,8 +4,10 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
+import subprocess
 import sys
 
 import httpx
@@ -24,7 +26,11 @@ from .errors import FreeHostError
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONSUMER_MODELS = ("qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
-API_KEY_TEMPLATE = "{env:FREEHOST_API_KEY}"
+OPENCODE_MODELS = tuple(MODEL_PROFILES)
+API_KEY_FILE_NAME = "freehost-api-key"
+API_KEY_FILE_TEMPLATE = "{file:freehost-api-key}"
+OPENCODE_SCHEMA = "https://opencode.ai/config.json"
+WINDOWS_SYSTEM_PROFILES = {"public", "default", "default user", "all users"}
 
 _STATUS_SCRIPT = r"""
 import subprocess
@@ -116,9 +122,127 @@ def merge_json(path: Path, mutate) -> bool:
     return True
 
 
-def consumer_model_entries(version: int) -> dict:
+def is_wsl(environ=None, osrelease: str | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    if env.get("WSL_DISTRO_NAME") or env.get("WSL_INTEROP"):
+        return True
+    if osrelease is None:
+        try:
+            osrelease = Path("/proc/sys/kernel/osrelease").read_text(encoding="utf-8")
+        except OSError:
+            osrelease = ""
+    lowered = osrelease.lower()
+    return "microsoft" in lowered or "wsl" in lowered
+
+
+def windows_env(name: str) -> str:
+    executable = shutil.which("cmd.exe")
+    if not executable:
+        return ""
+    try:
+        result = subprocess.run(
+            [executable, "/c", f"echo %{name}%"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    value = result.stdout.strip()
+    return "" if value.startswith("%") else value
+
+
+def normalize_opencode_path(raw, *, os_name: str | None = None) -> Path:
+    os_name = os.name if os_name is None else os_name
+    text = str(raw).strip()
+    drive = re.match(r"^([A-Za-z]):(?:[\\/]+(.*))?$", text)
+    if drive:
+        rest = (drive.group(2) or "").replace("\\", "/")
+        if os_name == "nt":
+            return Path(drive.group(1).upper() + ":\\" + rest.replace("/", "\\"))
+        return Path(f"/mnt/{drive.group(1).lower()}/{rest}") if rest else Path(f"/mnt/{drive.group(1).lower()}")
+    mounted = re.match(r"^/mnt/([A-Za-z])(?:/(.*))?$", text)
+    if mounted and os_name == "nt":
+        rest = (mounted.group(2) or "").replace("/", "\\")
+        return Path(mounted.group(1).upper() + ":\\" + rest)
+    return Path(text).expanduser()
+
+
+def native_opencode_config_dir(environ, home: Path) -> Path:
+    xdg = environ.get("XDG_CONFIG_HOME", "")
+    if xdg:
+        return Path(xdg).expanduser() / "opencode"
+    return home / ".config" / "opencode"
+
+
+def windows_user_profiles(mnt_root: Path) -> list[Path]:
+    users = mnt_root / "Users"
+    if not users.is_dir():
+        return []
+    return sorted(
+        profile
+        for profile in users.iterdir()
+        if profile.is_dir() and profile.name.lower() not in WINDOWS_SYSTEM_PROFILES
+    )
+
+
+def resolve_windows_desktop_config_dir(mnt_root: Path, os_name: str | None = None) -> Path:
+    xdg = windows_env("XDG_CONFIG_HOME")
+    if xdg:
+        return normalize_opencode_path(xdg, os_name=os_name) / "opencode"
+    profiles = windows_user_profiles(mnt_root)
+    existing = [p for p in profiles if (p / ".config" / "opencode").is_dir()]
+    pool = existing or profiles
+    username = windows_env("USERNAME")
+    if username:
+        named = [p for p in pool if p.name.lower() == username.lower()]
+        if len(named) == 1:
+            return named[0] / ".config" / "opencode"
+    if len(pool) == 1:
+        return pool[0] / ".config" / "opencode"
+    candidates = ", ".join(str(p) for p in pool) or f"no user profiles under {mnt_root / 'Users'}"
+    raise SystemExit(
+        "could not determine the Windows OpenCode Desktop config directory "
+        f"(candidates: {candidates}); re-run with --opencode-config-dir "
+        "/mnt/c/Users/<you>/.config/opencode"
+    )
+
+
+def resolve_opencode_config_dir(
+    explicit=None,
+    target: str = "auto",
+    *,
+    environ=None,
+    home: Path | None = None,
+    os_name: str | None = None,
+    osrelease: str | None = None,
+    mnt_root: Path | None = None,
+) -> Path:
+    env = os.environ if environ is None else environ
+    os_name = os.name if os_name is None else os_name
+    home = Path.home() if home is None else home
+    if explicit:
+        return normalize_opencode_path(explicit, os_name=os_name)
+    if target not in {"auto", "linux", "windows"}:
+        raise SystemExit(f"unknown OpenCode target '{target}'; use auto, linux, or windows")
+    wsl = os_name == "posix" and is_wsl(env, osrelease)
+    want_windows = target == "windows" or (target == "auto" and (os_name == "nt" or wsl))
+    if not want_windows:
+        return native_opencode_config_dir(env, home)
+    if os_name == "nt":
+        return native_opencode_config_dir(env, home)
+    if wsl:
+        return resolve_windows_desktop_config_dir(mnt_root or Path("/mnt/c"), os_name=os_name)
+    raise SystemExit(
+        "OpenCode Desktop runs on Windows, but this environment is neither Windows nor WSL; "
+        "pass --opencode-config-dir explicitly"
+    )
+
+
+def opencode_model_entries(version: int) -> dict:
     entries = {}
-    for model_id in CONSUMER_MODELS:
+    for model_id in OPENCODE_MODELS:
         profile = model_profile(model_id)
         assert profile is not None
         limits = {"context": profile.context_tokens, "output": profile.output_tokens}
@@ -144,28 +268,81 @@ def consumer_model_entries(version: int) -> dict:
     return entries
 
 
-def configure_opencode(settings: Settings, config_dir: Path, model_id: str | None) -> Path:
+def detect_opencode_version(data: dict, version: int | None = None) -> int:
+    if version is not None:
+        if version not in (1, 2):
+            raise SystemExit(f"unsupported OpenCode config version {version}; use 1 or 2")
+        return version
+    if "providers" in data:
+        return 2
+    if "provider" in data:
+        return 1
+    return 2
+
+
+def resolve_opencode_api_key(settings: Settings, api_key: str | None) -> str:
+    for candidate in (api_key or "", settings.api_key or "", read_api_key_file()):
+        if len(candidate.strip()) >= 16:
+            return candidate.strip()
+    raise SystemExit(
+        "refusing to configure OpenCode without a FreeHost API key; "
+        "run `freehost setup` or `freehost configure opencode` so a key is generated first"
+    )
+
+
+def write_opencode_api_key(config_dir: Path, api_key: str) -> Path:
+    path = config_dir / API_KEY_FILE_NAME
+    config_dir.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8").strip() == api_key:
+                return path
+        except OSError:
+            pass
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(descriptor, api_key.encode())
+    finally:
+        os.close(descriptor)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
+
+
+def configure_opencode(
+    settings: Settings,
+    config_dir: Path,
+    model_id: str | None,
+    api_key: str | None = None,
+    version: int | None = None,
+) -> Path:
     path = config_dir / "opencode.jsonc"
     data = load_json_object(path)
-    version = 2 if "providers" in data else 1
-    base_url = f"http://{settings.host}:{settings.port}/v1"
+    resolved_key = resolve_opencode_api_key(settings, api_key)
+    detected = detect_opencode_version(data, version)
+    host = "127.0.0.1" if settings.host == "localhost" else settings.host
+    base_url = f"http://{host}:{settings.port}/v1"
+    write_opencode_api_key(config_dir, resolved_key)
 
     def mutate(current: dict) -> None:
-        if version == 2:
+        current.setdefault("$schema", OPENCODE_SCHEMA)
+        if detected == 2:
             provider = {
                 "name": "FreeHost",
                 "package": "@opencode/ai/providers/openai-compatible",
-                "settings": {"baseURL": base_url, "apiKey": API_KEY_TEMPLATE},
+                "settings": {"baseURL": base_url, "apiKey": API_KEY_FILE_TEMPLATE},
                 "compatibility": {"maxTokensField": "max_tokens"},
-                "models": consumer_model_entries(2),
+                "models": opencode_model_entries(2),
             }
             current.setdefault("providers", {})["freehost"] = provider
         else:
             provider = {
                 "npm": "@ai-sdk/openai-compatible",
                 "name": "FreeHost",
-                "options": {"baseURL": base_url, "apiKey": API_KEY_TEMPLATE},
-                "models": consumer_model_entries(1),
+                "options": {"baseURL": base_url, "apiKey": API_KEY_FILE_TEMPLATE},
+                "models": opencode_model_entries(1),
             }
             current.setdefault("provider", {})["freehost"] = provider
         if model_id:
@@ -289,9 +466,12 @@ def run_setup(args, settings: Settings) -> int:
     print(f"Selected model: {model_id} ({profile.hf_id})")
     print(f"Local API key ready at {api_key_path()} (value not shown)")
     if not args.no_opencode:
-        config_dir = Path(args.opencode_config_dir).expanduser() if args.opencode_config_dir else Path.home() / ".config" / "opencode"
-        path = configure_opencode(chosen, config_dir, model_id)
+        config_dir = resolve_opencode_config_dir(args.opencode_config_dir, args.opencode_target)
+        path = configure_opencode(
+            chosen, config_dir, model_id, api_key=api_key, version=args.opencode_version
+        )
         print(f"OpenCode: configured {path}")
+        print(f"OpenCode API key file: {config_dir / API_KEY_FILE_NAME} (value not shown)")
     if not args.no_claude:
         config_dir = Path(args.claude_config_dir).expanduser() if args.claude_config_dir else Path.home() / ".claude"
         path = configure_claude(chosen, config_dir, model_id, api_key)
@@ -299,6 +479,8 @@ def run_setup(args, settings: Settings) -> int:
     print("Next steps:")
     print(f"  export FREEHOST_MODEL_ID={model_id}")
     print("  freehost start")
+    host = "127.0.0.1" if chosen.host == "localhost" else chosen.host
+    print(f"  verify the API from the machine running your harness: curl http://{host}:{chosen.port}/health")
     print("  then launch your harness and select the FreeHost model")
     return 0
 
@@ -442,14 +624,18 @@ def run() -> None:
     setup_parser.add_argument("--no-opencode", action="store_true")
     setup_parser.add_argument("--no-claude", action="store_true")
     setup_parser.add_argument("--opencode-config-dir", default=None)
+    setup_parser.add_argument("--opencode-target", choices=["auto", "linux", "windows"], default="auto")
+    setup_parser.add_argument("--opencode-version", type=int, choices=[1, 2], default=None)
     setup_parser.add_argument("--claude-config-dir", default=None)
     configure_parser = subcommands.add_parser("configure", help="write harness configuration")
     configure_sub = configure_parser.add_subparsers(dest="configure_target", required=True)
     oc = configure_sub.add_parser("opencode", help="configure OpenCode")
-    oc.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
-    oc.add_argument("--config-dir", default=None)
+    oc.add_argument("--model", choices=list(OPENCODE_MODELS), default=None)
+    oc.add_argument("--config-dir", "--opencode-config-dir", dest="config_dir", default=None)
+    oc.add_argument("--target", choices=["auto", "linux", "windows"], default="auto")
+    oc.add_argument("--version", type=int, choices=[1, 2], default=None, dest="opencode_version")
     cl = configure_sub.add_parser("claude", help="configure Claude Code")
-    cl.add_argument("--model", choices=list(CONSUMER_MODELS), default=CONSUMER_MODELS[0])
+    cl.add_argument("--model", choices=list(OPENCODE_MODELS), default=CONSUMER_MODELS[0])
     cl.add_argument("--config-dir", default=None)
     args = parser.parse_args()
     args.command = {"start": "serve", "stop": "down"}.get(args.command, args.command)
@@ -480,8 +666,10 @@ def run() -> None:
     if args.command == "configure":
         api_key = ensure_api_key()
         if args.configure_target == "opencode":
-            config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".config" / "opencode"
-            path = configure_opencode(settings, config_dir, args.model)
+            config_dir = resolve_opencode_config_dir(args.config_dir, args.target)
+            path = configure_opencode(
+                settings, config_dir, args.model, api_key=api_key, version=args.opencode_version
+            )
         else:
             config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".claude"
             path = configure_claude(settings, config_dir, args.model, api_key)
