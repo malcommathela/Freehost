@@ -378,6 +378,71 @@ def test_configure_claude_merges_env_and_preserves_settings(tmp_path):
     assert data["env"]["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:8787"
     assert data["env"]["ANTHROPIC_AUTH_TOKEN"] == "secret-key-value"
     assert data["env"]["ANTHROPIC_MODEL"] == "qwen2.5-coder-3b-instruct"
+    groups = data["hooks"]["UserPromptSubmit"]
+    assert len(groups) == 1
+    handler = groups[0]["hooks"][0]
+    assert handler["command"] == main.CLAUDE_HOOK_COMMAND
+    assert handler["timeout"] >= 900
+    main.configure_claude(Settings(), config_dir, "qwen2.5-coder-3b-instruct", "secret-key-value")
+    data = json.loads(target.read_text())
+    assert len(data["hooks"]["UserPromptSubmit"]) == 1
+
+
+def test_configure_claude_without_startup_hook_removes_previous(tmp_path):
+    config_dir = tmp_path / "claude"
+    config_dir.mkdir()
+    main.configure_claude(Settings(), config_dir, "qwen2.5-3b-instruct", "secret-key-value")
+    main.configure_claude(
+        Settings(), config_dir, "qwen2.5-3b-instruct", "secret-key-value",
+        install_startup_hook=False,
+    )
+    data = json.loads((config_dir / "settings.json").read_text())
+    assert data["hooks"]["UserPromptSubmit"] == []
+
+
+def test_claude_hook_applies_only_for_freehost_base_url(monkeypatch):
+    settings = Settings(host="127.0.0.1", port=8787)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8787")
+    assert main.claude_hook_applies(settings)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://localhost:8787")
+    assert main.claude_hook_applies(settings)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+    assert not main.claude_hook_applies(settings)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    assert not main.claude_hook_applies(settings)
+
+
+def test_claude_hook_mode_noops_for_other_providers(monkeypatch, tmp_path):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+    calls = []
+    monkeypatch.setattr(main, "run_ensure_ready", lambda s, t: calls.append(True) or 0)
+    monkeypatch.setattr("sys.argv", ["freehost", "ensure-ready", "--claude-hook"])
+    with pytest.raises(SystemExit) as raised:
+        main.run()
+    assert raised.value.code == 0
+    assert calls == []
+
+
+def test_configure_opencode_installs_startup_plugin(tmp_path):
+    config_dir = tmp_path / "opencode"
+    main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY, version=1)
+    v1 = (config_dir / "plugins" / "freehost.js").read_text()
+    assert '"chat.message"' in v1
+    assert "providerID" in v1
+    assert "ensure-ready" in v1
+    assert "wsl.exe" in v1
+    assert TEST_KEY not in v1
+    main.configure_opencode(Settings(), config_dir, None, api_key=TEST_KEY, version=2)
+    v2 = (config_dir / "plugins" / "freehost-v2.js").read_text()
+    assert "Plugin.define" in v2
+    assert '"context"' in v2
+    assert TEST_KEY not in v2
+    main.configure_opencode(
+        Settings(), config_dir, None, api_key=TEST_KEY, version=1, install_plugin=False
+    )
+    assert not (config_dir / "plugins" / "freehost.js").exists()
+    assert not (config_dir / "plugins" / "freehost-v2.js").exists()
 
 
 def test_setup_checks_selected_model_not_env_model(monkeypatch, tmp_path, capsys):

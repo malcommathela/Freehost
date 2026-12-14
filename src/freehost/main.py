@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.parse import urlparse
 
 import httpx
 import uvicorn
@@ -24,6 +25,7 @@ from .config import (
     requirements_for,
 )
 from .errors import FreeHostError
+from .opencode_plugin import install_opencode_plugin, remove_opencode_plugin
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONSUMER_MODELS = ("qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
@@ -325,6 +327,7 @@ def configure_opencode(
     model_id: str | None,
     api_key: str | None = None,
     version: int | None = None,
+    install_plugin: bool = True,
 ) -> Path:
     path = config_dir / "opencode.jsonc"
     data = load_json_object(path)
@@ -357,10 +360,24 @@ def configure_opencode(
             current["model"] = f"freehost/{model_id}"
 
     merge_json(path, mutate)
+    if install_plugin:
+        install_opencode_plugin(config_dir, detected)
+    else:
+        remove_opencode_plugin(config_dir)
     return path
 
 
-def configure_claude(settings: Settings, config_dir: Path, model_id: str, api_key: str) -> Path:
+CLAUDE_HOOK_COMMAND = "freehost ensure-ready --claude-hook"
+CLAUDE_HOOK_TIMEOUT = 960
+
+
+def configure_claude(
+    settings: Settings,
+    config_dir: Path,
+    model_id: str,
+    api_key: str,
+    install_startup_hook: bool = True,
+) -> Path:
     path = config_dir / "settings.json"
 
     def mutate(current: dict) -> None:
@@ -370,6 +387,37 @@ def configure_claude(settings: Settings, config_dir: Path, model_id: str, api_ke
         env["ANTHROPIC_MODEL"] = model_id
         env["ANTHROPIC_SMALL_FAST_MODEL"] = model_id
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        groups = current.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
+        if install_startup_hook:
+            ours = {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": CLAUDE_HOOK_COMMAND,
+                        "timeout": CLAUDE_HOOK_TIMEOUT,
+                    }
+                ]
+            }
+            kept = [
+                group
+                for group in groups
+                if not any(
+                    str(handler.get("command", "")).startswith("freehost ensure-ready")
+                    for handler in group.get("hooks", [])
+                    if isinstance(handler, dict)
+                )
+            ]
+            groups[:] = [*kept, ours]
+        else:
+            groups[:] = [
+                group
+                for group in groups
+                if not any(
+                    str(handler.get("command", "")).startswith("freehost ensure-ready")
+                    for handler in group.get("hooks", [])
+                    if isinstance(handler, dict)
+                )
+            ]
 
     merge_json(path, mutate)
     return path
@@ -476,13 +524,21 @@ def run_setup(args, settings: Settings) -> int:
     if not args.no_opencode:
         config_dir = resolve_opencode_config_dir(args.opencode_config_dir, args.opencode_target)
         path = configure_opencode(
-            chosen, config_dir, model_id, api_key=api_key, version=args.opencode_version
+            chosen,
+            config_dir,
+            model_id,
+            api_key=api_key,
+            version=args.opencode_version,
+            install_plugin=not args.no_opencode_startup_plugin,
         )
         print(f"OpenCode: configured {path}")
         print(f"OpenCode API key file: {config_dir / API_KEY_FILE_NAME} (value not shown)")
     if not args.no_claude:
         config_dir = Path(args.claude_config_dir).expanduser() if args.claude_config_dir else Path.home() / ".claude"
-        path = configure_claude(chosen, config_dir, model_id, api_key)
+        path = configure_claude(
+            chosen, config_dir, model_id, api_key,
+            install_startup_hook=not args.no_claude_startup_hook,
+        )
         print(f"Claude Code: configured {path}")
     print("Next steps:")
     print(f"  export FREEHOST_MODEL_ID={model_id}")
@@ -697,6 +753,16 @@ def _stage_message(state: str, payload: dict) -> str:
     return f"FreeHost is starting (status: {status})..."
 
 
+def claude_hook_applies(settings: Settings) -> bool:
+    parsed = urlparse(os.getenv("ANTHROPIC_BASE_URL", ""))
+    if not parsed.hostname:
+        return False
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    host = "127.0.0.1" if parsed.hostname == "localhost" else parsed.hostname
+    configured = "127.0.0.1" if settings.host == "localhost" else settings.host
+    return host == configured and port == settings.port
+
+
 def run_ensure_ready(settings: Settings, timeout: float, *, probe=None, launch=None) -> int:
     probe = probe or probe_freehost
     launch = launch or launch_freehost
@@ -874,6 +940,11 @@ def run() -> None:
     ensure_ready.add_argument("--host", default=None)
     ensure_ready.add_argument("--port", type=int, default=None)
     ensure_ready.add_argument("--model-id", default=None)
+    ensure_ready.add_argument(
+        "--claude-hook",
+        action="store_true",
+        help="Claude Code UserPromptSubmit mode: no-op unless ANTHROPIC_BASE_URL points at FreeHost",
+    )
     setup_parser = subcommands.add_parser("setup", help="check prerequisites, choose a model, and configure harnesses")
     setup_parser.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
     setup_parser.add_argument("--no-opencode", action="store_true")
@@ -882,6 +953,8 @@ def run() -> None:
     setup_parser.add_argument("--opencode-target", choices=["auto", "linux", "windows"], default="auto")
     setup_parser.add_argument("--opencode-version", type=int, choices=[1, 2], default=None)
     setup_parser.add_argument("--claude-config-dir", default=None)
+    setup_parser.add_argument("--no-opencode-startup-plugin", action="store_true")
+    setup_parser.add_argument("--no-claude-startup-hook", action="store_true")
     configure_parser = subcommands.add_parser("configure", help="write harness configuration")
     configure_sub = configure_parser.add_subparsers(dest="configure_target", required=True)
     oc = configure_sub.add_parser("opencode", help="configure OpenCode")
@@ -889,9 +962,11 @@ def run() -> None:
     oc.add_argument("--config-dir", "--opencode-config-dir", dest="config_dir", default=None)
     oc.add_argument("--target", choices=["auto", "linux", "windows"], default="auto")
     oc.add_argument("--version", type=int, choices=[1, 2], default=None, dest="opencode_version")
+    oc.add_argument("--no-startup-plugin", action="store_true")
     cl = configure_sub.add_parser("claude", help="configure Claude Code")
     cl.add_argument("--model", choices=list(OPENCODE_MODELS), default=CONSUMER_MODELS[0])
     cl.add_argument("--config-dir", default=None)
+    cl.add_argument("--no-startup-hook", action="store_true")
     args = parser.parse_args()
     args.command = {"start": "serve", "stop": "down"}.get(args.command, args.command)
 
@@ -923,11 +998,19 @@ def run() -> None:
         if args.configure_target == "opencode":
             config_dir = resolve_opencode_config_dir(args.config_dir, args.target)
             path = configure_opencode(
-                settings, config_dir, args.model, api_key=api_key, version=args.opencode_version
+                settings,
+                config_dir,
+                args.model,
+                api_key=api_key,
+                version=args.opencode_version,
+                install_plugin=not args.no_startup_plugin,
             )
         else:
             config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".claude"
-            path = configure_claude(settings, config_dir, args.model, api_key)
+            path = configure_claude(
+                settings, config_dir, args.model, api_key,
+                install_startup_hook=not args.no_startup_hook,
+            )
         print(f"Configured {path} (API key stored at {api_key_path()}, not shown)")
         return
 
@@ -979,6 +1062,19 @@ def run() -> None:
                 raise SystemExit(f"invalid FREEHOST_ENSURE_READY_TIMEOUT '{env_timeout}'") from exc
         if args.timeout is not None:
             timeout = args.timeout
+        if getattr(args, "claude_hook", False):
+            if not claude_hook_applies(settings):
+                raise SystemExit(0)
+            rc = run_ensure_ready(settings, timeout)
+            if rc != 0:
+                print(
+                    "FreeHost did not become ready; your prompt was not sent. "
+                    "Fix the problem above and resubmit the same prompt.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(2)
+            print(json.dumps({"systemMessage": "FreeHost is ready."}))
+            raise SystemExit(0)
         raise SystemExit(run_ensure_ready(settings, timeout))
 
     if settings.runtime not in {"mock", "colab"}:
