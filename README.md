@@ -127,6 +127,70 @@ curl -N http://127.0.0.1:8787/v1/chat/completions \
 `freehost status` prints the live Colab session hardware. `freehost down` stops the
 managed session.
 
+### Automatic prompt-triggered startup
+
+You do not have to start FreeHost yourself before prompting. `freehost setup` /
+`freehost configure` install a small startup hook into each harness (below); the
+first prompt to a FreeHost model then runs the shared `freehost ensure-ready`
+command, which probes the configured loopback endpoint, verifies the responder
+really is FreeHost (and accepts the configured API key), launches a detached
+`freehost serve` child inside WSL2/Linux if nothing is listening, and waits —
+with progress shown by the harness — until `/health` reports the configured
+model ready. The original prompt then proceeds exactly once. Later prompts find
+the server already ready and do not re-provision anything. FreeHost is never
+auto-stopped after a prompt, and no OS service or supervisor runs permanently.
+
+Independently of any hook, the local API itself now waits for in-flight
+provisioning: if a request arrives while Colab/model startup is still running,
+it waits for that shared startup to finish (concurrent requests share one
+provisioning operation; cancelling one request does not cancel startup for the
+others) instead of failing with a temporary `503`. `/health` stays responsive
+throughout and reports `starting`/`degraded`/`error` accurately.
+
+`freehost ensure-ready` options: `--timeout` seconds (default 900, or
+`FREEHOST_ENSURE_READY_TIMEOUT`), `--host`, `--port`, `--model-id`. It exits
+nonzero on authentication failure, a non-FreeHost service on the port, startup
+failure, or timeout, and never prints API keys, Colab credentials, or tokens.
+Detached server logs go to `~/.config/freehost/server.log`.
+
+- **OpenCode (CLI 1.x and Desktop 2.x):** setup installs a plugin into
+  `<opencode-config-dir>/plugins/` matching the detected config version
+  (`freehost.js` for V1 configs — a provider-scoped `chat.message` hook keyed on
+  `providerID == "freehost"`; `freehost-v2.js` for V2 configs — a `context` hook
+  keyed on `model.providerID == "freehost"`). Other providers and auxiliary
+  title/compaction requests never trigger a start. On native Windows the plugin
+  runs the command inside WSL via `wsl.exe -d <distro>` (distro auto-discovered,
+  preferring Ubuntu; override with `FREEHOST_WSL_DISTRO`, binary with
+  `FREEHOST_BIN`). Inside WSL it looks for `freehost` on PATH, then
+  `~/.venvs/freehost/bin/freehost`, then `~/.local/bin/freehost`.
+- **Claude Code:** setup adds a `UserPromptSubmit` hook (960 s timeout) running
+  `freehost ensure-ready --claude-hook`. That mode is a no-op unless
+  `ANTHROPIC_BASE_URL` points at the configured FreeHost loopback endpoint, so
+  ordinary Claude sessions never start FreeHost. On failure the hook blocks the
+  prompt with an explanation and Claude preserves it for retry.
+- **Codex:** not supported for prompt-triggered startup. Codex hooks expose
+  only a model slug — no provider or base-URL identity — and its
+  `PreModelRequest` hook cannot block a request, so FreeHost cannot tell a
+  Codex prompt is using FreeHost without guessing from model names. Start
+  FreeHost manually (`freehost ensure-ready`) for Codex.
+
+Disable any adapter with `freehost setup --no-opencode-startup-plugin
+--no-claude-startup-hook` (or `freehost configure opencode --no-startup-plugin` /
+`freehost configure claude --no-startup-hook`); the disable flags also remove a
+previously installed plugin/hook. To uninstall manually, delete
+`<opencode-config-dir>/plugins/freehost*.js` and remove the `UserPromptSubmit`
+hook entry from `~/.claude/settings.json`.
+
+If a first prompt fails, the harness shows the reason and the prompt is not
+sent (resubmit after fixing). Usual causes: Colab authentication expired or GPU
+quota unavailable (run `colab sessions` / `freehost doctor`), an API-key
+mismatch between harness config and server (re-run `freehost setup`), a
+non-FreeHost service already on the configured port (ensure-ready refuses to
+start on top of it), or a cold start exceeding
+`FREEHOST_ENSURE_READY_TIMEOUT`. Server output is in
+`~/.config/freehost/server.log` (in WSL for the Windows-desktop setup). Colab
+free-tier availability/quota still applies to every cold start.
+
 Measure streaming and see remote-side timings:
 
 ```bash
@@ -368,6 +432,7 @@ reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
 | Context-window warning | N/A | Unverified on desktop | Warns for non-Claude IDs |
 | Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B | Qwen2.5-3B |
 | Native desktop app (Windows) + WSL backend | — | See [docs/harness-compatibility.md](docs/harness-compatibility.md); CLI results do not count as desktop evidence | — |
+| Prompt-triggered startup (`ensure-ready` hook) | Yes — V1 plugin, live cold start from a stopped server (mock and real Colab) | V2 plugin live via Desktop CLI 2.5.1 standalone (mock); GUI itself not driven | Hook gating/launch validated in WSL (mock); full Claude session not yet exercised |
 
 Tool calls are parsed from the model's `<tool_call>` block and emitted as one
 OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation
@@ -404,6 +469,9 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_QUANTIZATION` | `fp16` | `fp16`, `bnb-4bit`, or `bnb-8bit` (bitsandbytes). Quantized modes fail loudly when CUDA/bitsandbytes/compute capability is missing; they never fall back to fp16 |
 | `FREEHOST_MODEL_REVISION` | profile revision | Immutable Hugging Face commit SHA to resolve and download |
 | `FREEHOST_ALLOW_RESOURCE_OVERRIDE` | `0` | Set to `1` to bypass local RAM/VRAM shortfalls and to allow custom models (unknown requirements) to start; the remote download disk/reserve gate and cache budget cap always apply |
+| `FREEHOST_ENSURE_READY_TIMEOUT` | `900` | Seconds `freehost ensure-ready` (and harness startup hooks) wait for a cold start |
+| `FREEHOST_WSL_DISTRO` | auto-discovered | WSL distribution the OpenCode Windows plugin uses to run `freehost ensure-ready` |
+| `FREEHOST_BIN` | `freehost` | FreeHost CLI the OpenCode plugin invokes (inside WSL on Windows) |
 
 `FREEHOST_RUNTIME=mock` keeps the deterministic offline runtime used by tests.
 
