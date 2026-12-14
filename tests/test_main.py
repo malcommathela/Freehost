@@ -592,3 +592,185 @@ def test_configure_opencode_command_writes_v1_when_requested(tmp_path, monkeypat
     assert data["model"] == "freehost/qwen2.5-3b-instruct-bnb4"
     assert data["provider"]["freehost"]["npm"] == "@ai-sdk/openai-compatible"
     assert (oc_dir / "freehost-api-key").read_text() == key
+
+
+class FakeChild:
+    def __init__(self, returncode=None):
+        self.returncode = returncode
+
+    def poll(self):
+        return self.returncode
+
+
+def scripted_probe(states):
+    remaining = list(states)
+
+    def probe(settings):
+        if len(remaining) > 1:
+            return remaining.pop(0)
+        return remaining[0]
+
+    return probe
+
+
+def ensure_ready_settings(tmp_path, monkeypatch, **overrides):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
+    return Settings(runtime="colab", **overrides)
+
+
+def test_ensure_ready_already_ready_does_not_launch(tmp_path, monkeypatch, capsys):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    launched = []
+    probe = scripted_probe([("ready", {"ready": True, "model": settings.model_id})])
+    rc = main.run_ensure_ready(settings, 5, probe=probe, launch=lambda s, c: launched.append(True))
+    assert rc == 0
+    assert launched == []
+    assert "FreeHost ready" in capsys.readouterr().out
+
+
+def test_ensure_ready_absent_launches_once_and_waits(tmp_path, monkeypatch, capsys):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    states = [
+        ("absent", {}),
+        ("absent", {}),
+        ("starting", {"status": "starting", "ready": False}),
+        ("ready", {"ready": True, "model": settings.model_id}),
+    ]
+    launched = []
+
+    def launch(s, config_dir):
+        launched.append(config_dir)
+        return FakeChild()
+
+    rc = main.run_ensure_ready(settings, 30, probe=scripted_probe(states), launch=launch)
+    assert rc == 0
+    assert len(launched) == 1
+    assert not (tmp_path / main.STARTUP_LOCK_NAME).exists()
+
+
+def test_ensure_ready_starting_does_not_launch(tmp_path, monkeypatch):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    states = [
+        ("starting", {"status": "starting", "ready": False}),
+        ("ready", {"ready": True, "model": settings.model_id}),
+    ]
+    launched = []
+    rc = main.run_ensure_ready(settings, 30, probe=scripted_probe(states), launch=lambda s, c: launched.append(True))
+    assert rc == 0
+    assert launched == []
+
+
+def test_ensure_ready_error_state_is_nonzero_without_launch(tmp_path, monkeypatch, capsys):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    probe = scripted_probe([("error", {"status": "error", "error": "quota exhausted"})])
+    rc = main.run_ensure_ready(settings, 5, probe=probe, launch=lambda s, c: FakeChild())
+    assert rc == 1
+    assert "quota exhausted" in capsys.readouterr().err
+
+
+def test_ensure_ready_wrong_service_and_auth_are_nonzero(tmp_path, monkeypatch):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    for state in ("wrong", "auth"):
+        probe = scripted_probe([(state, {})])
+        assert main.run_ensure_ready(settings, 5, probe=probe, launch=lambda s, c: FakeChild()) == 1
+
+
+def test_ensure_ready_timeout_is_nonzero(tmp_path, monkeypatch):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    probe = scripted_probe([("starting", {"status": "starting", "ready": False})])
+    assert main.run_ensure_ready(settings, 0.05, probe=probe, launch=lambda s, c: FakeChild()) == 1
+
+
+def test_ensure_ready_child_exit_is_nonzero(tmp_path, monkeypatch, capsys):
+    settings = ensure_ready_settings(tmp_path, monkeypatch)
+    states = [("absent", {}), ("absent", {}), ("starting", {"status": "starting", "ready": False})]
+    rc = main.run_ensure_ready(
+        settings, 30, probe=scripted_probe(states), launch=lambda s, c: FakeChild(returncode=3)
+    )
+    assert rc == 1
+    assert "exited during startup" in capsys.readouterr().err
+
+
+def test_startup_lock_breaks_stale_lock(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    lock_dir = tmp_path / main.STARTUP_LOCK_NAME
+    lock_dir.mkdir()
+    import time as _time
+
+    old = _time.time() - 10000
+    os.utime(lock_dir, (old, old))
+    lock = main.StartupLock(lock_dir, stale_seconds=60)
+    assert lock.acquire(1.0)
+    lock.release()
+    assert not lock_dir.exists()
+
+
+def test_probe_freehost_detects_wrong_service(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"hello": "world"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        settings = ensure_ready_settings(tmp_path, monkeypatch, port=server.server_address[1])
+        state, _payload = main.probe_freehost(settings)
+        assert state == "wrong"
+    finally:
+        server.shutdown()
+
+
+def test_ensure_ready_command_launches_real_mock_server(tmp_path, monkeypatch):
+    import socket
+    import subprocess
+    import sys
+    import time as _time
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("FREEHOST_RUNTIME", "mock")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["freehost", "ensure-ready", "--port", str(port), "--timeout", "60"],
+    )
+    try:
+        with pytest.raises(SystemExit) as raised:
+            main.run()
+        assert raised.value.code == 0
+        settings = Settings(runtime="mock", port=port)
+        state, payload = main.probe_freehost(settings)
+        assert state == "ready"
+        assert payload["runtime"] == "mock"
+    finally:
+        pid_file = tmp_path / main.SERVER_PID_NAME
+        if pid_file.exists():
+            pid = int(pid_file.read_text().strip())
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=10)
+                else:
+                    os.kill(pid, 15)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        deadline = _time.time() + 10
+        while _time.time() < deadline:
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", port)) != 0:
+                    break
+            _time.sleep(0.2)
