@@ -59,9 +59,24 @@ async function ensureReady(modelID) {
   if (process.platform === "win32") {
     const distro = await discoverDistro();
     const binary = process.env.FREEHOST_BIN || "freehost";
-    const inner = [binary, ...args].map(shellQuote).join(" ");
-    await run("wsl.exe", ["-d", distro, "--", "bash", "-lc", inner], timeoutMs);
-    return;
+    const quotedArgs = args.map(shellQuote).join(" ");
+    const candidates = [
+      binary.startsWith("~") ? binary : shellQuote(binary),
+      "~/.venvs/freehost/bin/freehost",
+      "~/.local/bin/freehost",
+    ];
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        await run("wsl.exe", ["-d", distro, "--", "bash", "-lc", `${candidate} ${quotedArgs}`], timeoutMs);
+        return;
+      } catch (error) {
+        lastError = error;
+        const missing = /command not found|No such file or directory/.test(error.stderr || "") || error.code === 127;
+        if (!missing) throw error;
+      }
+    }
+    throw lastError || new Error(`FreeHost: freehost CLI not found in WSL distribution '${distro}'.`);
   }
   try {
     await run(process.env.FREEHOST_BIN || "freehost", args, timeoutMs);
