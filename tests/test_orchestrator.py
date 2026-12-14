@@ -476,7 +476,7 @@ def test_readiness_cancellation_leaves_state_unchanged():
     assert manager.recovery_error is None
 
 
-def test_manager_rejects_requests_before_provisioning_finishes():
+def test_manager_rejects_when_starting_without_startup_task():
     manager = RuntimeManager(Settings(runtime="colab"))
     manager.orchestrator = FailingOrchestrator()
     manager.status = "starting"
@@ -484,3 +484,133 @@ def test_manager_rejects_requests_before_provisioning_finishes():
     with pytest.raises(RuntimeUnavailable) as raised:
         asyncio.run(manager.ensure_ready())
     assert "provisioning" in str(raised.value)
+
+
+class SlowOrchestrator:
+    def __init__(self, *, fail=False):
+        self.starts = 0
+        self.fail = fail
+        self.release = None
+        self.cancelled = False
+
+    async def start(self):
+        self.starts += 1
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        if self.fail:
+            raise RuntimeUnavailable("quota exhausted: no GPU available")
+        remote = object()
+
+        class Session:
+            name = "freehost"
+
+        class Hardware:
+            def as_dict(self):
+                return {"gpu": "Tesla T4"}
+
+        return Deployment(session=Session(), hardware=Hardware(), tunnel=None, remote=remote)
+
+    async def stop(self):
+        pass
+
+    async def ensure_ready(self):
+        return None
+
+
+def starting_manager(orchestrator):
+    manager = RuntimeManager(Settings(runtime="colab"))
+    manager.orchestrator = orchestrator
+    return manager
+
+
+def test_ensure_ready_waits_for_startup_success():
+    async def scenario():
+        fake = SlowOrchestrator()
+        fake.release = asyncio.Event()
+        manager = starting_manager(fake)
+        manager.start_background()
+        waiter = asyncio.create_task(manager.ensure_ready())
+        await asyncio.sleep(0.05)
+        assert not waiter.done()
+        fake.release.set()
+        runtime = await waiter
+        assert runtime is fake.runtime if hasattr(fake, "runtime") else runtime is manager.runtime
+        assert manager.status == "ready"
+        assert fake.starts == 1
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_waiters_share_one_startup():
+    async def scenario():
+        fake = SlowOrchestrator()
+        fake.release = asyncio.Event()
+        manager = starting_manager(fake)
+        manager.start_background()
+        manager.start_background()
+        waiters = [asyncio.create_task(manager.ensure_ready()) for _ in range(3)]
+        await asyncio.sleep(0.05)
+        fake.release.set()
+        results = await asyncio.gather(*waiters)
+        assert len(results) == 3
+        assert fake.starts == 1
+        assert manager.status == "ready"
+
+    asyncio.run(scenario())
+
+
+def test_cancelling_one_waiter_does_not_cancel_shared_startup():
+    async def scenario():
+        fake = SlowOrchestrator()
+        fake.release = asyncio.Event()
+        manager = starting_manager(fake)
+        manager.start_background()
+        cancelled = asyncio.create_task(manager.ensure_ready())
+        survivor = asyncio.create_task(manager.ensure_ready())
+        await asyncio.sleep(0.05)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        assert not fake.cancelled
+        assert not survivor.done()
+        fake.release.set()
+        await survivor
+        assert manager.status == "ready"
+        assert fake.starts == 1
+
+    asyncio.run(scenario())
+
+
+def test_failed_startup_surfaces_actual_error_to_waiters():
+    async def scenario():
+        fake = SlowOrchestrator(fail=True)
+        fake.release = asyncio.Event()
+        manager = starting_manager(fake)
+        manager.start_background()
+        waiter = asyncio.create_task(manager.ensure_ready())
+        await asyncio.sleep(0.05)
+        fake.release.set()
+        with pytest.raises(RuntimeUnavailable, match="quota exhausted"):
+            await waiter
+        assert manager.status == "error"
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_startup_task_reports_cancellation():
+    async def scenario():
+        fake = SlowOrchestrator()
+        fake.release = asyncio.Event()
+        manager = starting_manager(fake)
+        manager.start_background()
+        waiter = asyncio.create_task(manager.ensure_ready())
+        await asyncio.sleep(0.05)
+        await manager.close()
+        with pytest.raises(RuntimeUnavailable, match="cancelled"):
+            await waiter
+        assert fake.cancelled
+
+    asyncio.run(scenario())
