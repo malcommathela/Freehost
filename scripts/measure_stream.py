@@ -47,7 +47,7 @@ def consume(lines):
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:8787")
-    parser.add_argument("--model", default="qwen2.5-1.5b-instruct")
+    parser.add_argument("--model", default="qwen2.5-3b-instruct")
     parser.add_argument("--prompt", default="In one short paragraph, explain what a GPU is.")
     parser.add_argument("--max-tokens", type=int, default=96)
     parser.add_argument("--timeout", type=float, default=300.0)

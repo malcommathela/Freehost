@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "freehost/qwen2.5-1.5b-instruct",
+  "model": "freehost/qwen2.5-3b-instruct",
   "provider": {
     "freehost": {
       "npm": "@ai-sdk/openai-compatible",

@@ -9,8 +9,9 @@ endpoint on your own machine. It handles the GPU runtime lifecycle, the secure d
 path, and the protocol translation. The external agent harness (OpenCode, Claude
 Code, any OpenAI client) stays unchanged and runs its own agent loop and tools.
 
-**Status: end-to-end proof.** A real `Qwen/Qwen2.5-1.5B-Instruct` (and 3B for tool
-use) running on a Colab T4 streams tokens through the local API, and OpenCode and
+**Status: end-to-end proof.** A real `Qwen/Qwen2.5-3B-Instruct` (the default model;
+the lighter 1.5B is also measured below) running on a Colab T4 streams tokens
+through the local API, and OpenCode and
 Claude Code both complete real tool-executing turns against it. See
 [Verified against a real runtime](#verified-against-a-real-runtime) and the
 [compatibility matrix](#compatibility-matrix) for exact versions and limits.
@@ -61,6 +62,47 @@ unauthenticated route.
 - An ed25519 SSH key (`ssh-keygen -t ed25519`). The Colab embedded sshd rejects
   RSA keys.
 
+## Colab restrictions and runtime availability
+
+FreeHost's remote workflow is SSH-backed: it runs the inference agent inside a
+managed Colab runtime and reaches it over an SSH-over-WebSocket loopback tunnel.
+That places the workflow under Google's
+[Colab FAQ](https://research.google.com/colaboratory/faq.html) and
+[Colab Additional Terms of Service](https://research.google.com/colaboratory/tos_v6.html),
+including their restricted-activity and resource-limit policies. FreeHost does
+not bypass Colab policies; you are responsible for using Colab within them.
+
+What to expect, per Google's documentation:
+
+- **Free runtimes without a positive compute-unit balance may be terminated at
+  any time without warning.** The FAQ lists "remote control such as SSH shells,
+  remote desktops" among the activities disallowed from managed Colab runtimes
+  running free of charge without a positive balance, precisely because Colab
+  prioritizes users actively programming in a notebook. A free-tier SSH session
+  can therefore disappear without notice, mid-request or between requests.
+- **Paid plans remove those specific restrictions only while a positive
+  compute-unit balance is maintained.** Google says purchasing a paid plan and
+  keeping a positive balance removes the free-tier restrictions above. For
+  sustained SSH-backed use that is the recommended setup — but a paid plan is
+  **not** a guarantee of uninterrupted operation: when a paid balance is
+  exhausted, the free-tier policies and restrictions apply again until it is
+  topped up.
+- **Resources are dynamic, even on paid plans.** Colab does not publish fixed
+  limits: usage limits fluctuate, and GPU types, idle timeouts, maximum VM
+  lifetime, and memory profiles vary over time and by availability. Token
+  streams are incremental for a model that is actually loaded; an allocated
+  runtime may still be reclaimed, idle out, or end at its maximum lifetime.
+  Guaranteed resources without Colab-enforced limitations are only offered via
+  GCP Marketplace / Colab Enterprise or your own compute (see the FAQ).
+
+When a runtime disappears, expect the in-flight request to fail (a `503`/connection
+error from the local API rather than a completed answer), the tunnel to drop, and
+the model weights cached on that VM to be gone — a fresh runtime re-downloads them.
+Your local FreeHost config, API key, and harness files are unaffected. Restart
+with `freehost start` (or let the prompt-triggered `ensure-ready` hook run) to
+provision a new session; the original prompt is not silently replayed into a
+completed answer.
+
 ## Install
 
 ```bash
@@ -85,10 +127,16 @@ owner-only permissions. Treat that file as a credential.
 Then install FreeHost:
 
 ```bash
+git clone https://github.com/malcommathela/Freehost.git
+cd Freehost
 uv venv ~/.venvs/freehost
 source ~/.venvs/freehost/bin/activate
-uv pip install -e ".[dev]"
+uv pip install -e .
 ```
+
+That is the complete install for ordinary users. Contributors who want the test
+suite instead run `uv pip install -e ".[dev]"` from the same checkout (see
+[CONTRIBUTING.md](CONTRIBUTING.md)).
 
 On a stock WSL2 Ubuntu, `python -m venv` can fail because `ensurepip` is not
 installed; the `uv` route above avoids that. If you prefer the standard
@@ -119,7 +167,7 @@ curl http://127.0.0.1:8787/v1/models
 
 curl -N http://127.0.0.1:8787/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model":"qwen2.5-1.5b-instruct",
+  -d '{"model":"qwen2.5-3b-instruct",
        "messages":[{"role":"user","content":"hello"}],
        "stream":true}'
 ```
@@ -205,7 +253,7 @@ After installing (above) from an activated virtual environment:
 freehost doctor   # checks Python, Colab CLI + auth, ssh, key, loopback
 freehost setup    # choose a verified model; writes a local API key (0600) and harness config, with backups
 freehost models   # list supported models and their limits
-export FREEHOST_MODEL_ID=qwen3-4b-instruct-2507
+export FREEHOST_MODEL_ID=qwen2.5-3b-instruct   # the default setup selects; swap in qwen2.5-1.5b-instruct for the lightweight opt-in
 freehost start    # start the local API (auto-loads the API key) and provision Colab in the background
 ```
 
@@ -311,8 +359,10 @@ networking, Qwen2.5-3B FP16 on Colab T4):
 - Honest limits: the tested actions were auto-allowed by the default ruleset,
   so **no approval prompt appeared** — approval-click behaviour is unverified.
   The FP16 and BNB4 3B entries also share the same picker display name
-  (`Qwen/Qwen2.5-3B-Instruct`), a known unresolved naming issue. Full evidence
-  and blockers are recorded in
+  (`Qwen/Qwen2.5-3B-Instruct`), a known unresolved naming issue. The supervised
+  GUI session was driven with Windows UI Automation as a fallback; packaged
+  Electron Playwright automation did not succeed for this app and is not claimed
+  as evidence. Full evidence and blockers are recorded in
   [docs/harness-compatibility.md](docs/harness-compatibility.md).
 
 ### OpenCode
@@ -325,7 +375,7 @@ hand, keeping the rest of an existing file. OpenCode 1.x (legacy):
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "freehost/qwen2.5-1.5b-instruct",
+  "model": "freehost/qwen2.5-3b-instruct",
   "provider": {
     "freehost": {
       "npm": "@ai-sdk/openai-compatible",
@@ -335,8 +385,8 @@ hand, keeping the rest of an existing file. OpenCode 1.x (legacy):
         "apiKey": "{file:freehost-api-key}"
       },
       "models": {
-        "qwen2.5-1.5b-instruct": {
-          "name": "Qwen2.5 1.5B Instruct (Colab)"
+        "qwen2.5-3b-instruct": {
+          "name": "Qwen2.5 3B Instruct (Colab)"
         }
       }
     }
@@ -349,7 +399,7 @@ OpenCode 2:
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "freehost/qwen2.5-1.5b-instruct",
+  "model": "freehost/qwen2.5-3b-instruct",
   "providers": {
     "freehost": {
       "name": "FreeHost",
@@ -359,8 +409,8 @@ OpenCode 2:
         "apiKey": "{file:freehost-api-key}"
       },
       "models": {
-        "qwen2.5-1.5b-instruct": {
-          "name": "Qwen2.5 1.5B Instruct (Colab)"
+        "qwen2.5-3b-instruct": {
+          "name": "Qwen2.5 3B Instruct (Colab)"
         }
       }
     }
@@ -390,7 +440,7 @@ Claude Code speaks the Anthropic Messages API, which FreeHost serves at
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 export ANTHROPIC_AUTH_TOKEN="$(cat ~/.config/freehost/api-key)"
-export ANTHROPIC_MODEL=qwen2.5-1.5b-instruct
+export ANTHROPIC_MODEL=qwen2.5-3b-instruct
 claude
 ```
 
@@ -398,15 +448,20 @@ claude
 `~/.claude/settings.json` for you.)
 
 `examples/claude-code.env` contains the full set, including
-`ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+`ANTHROPIC_SMALL_FAST_MODEL` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. It
+reads the real generated key from `~/.config/freehost/api-key` and fails with an
+explanation if that file is missing or empty — there is no placeholder token and
+the key is never printed. Source it (`. examples/claude-code.env`) rather than
+copying a token value by hand.
 
-For tool-driven turns use the 3B model, which follows tool instructions much more
-reliably than 1.5B:
+The default model is Qwen2.5-3B, which follows tool instructions much more
+reliably than 1.5B. The lightweight, faster 1.5B remains an explicit opt-in when
+its smaller disk/RAM/VRAM footprint matters more than tool reliability:
 
 ```bash
-export FREEHOST_MODEL=Qwen/Qwen2.5-3B-Instruct
-export FREEHOST_MODEL_ID=qwen2.5-3b-instruct
-export ANTHROPIC_MODEL=qwen2.5-3b-instruct
+export FREEHOST_MODEL_ID=qwen2.5-1.5b-instruct
+export ANTHROPIC_MODEL=qwen2.5-1.5b-instruct
+export ANTHROPIC_SMALL_FAST_MODEL=qwen2.5-1.5b-instruct
 ```
 
 Claude Code warns that it does not know the context window for a non-Claude model
@@ -418,21 +473,26 @@ reported its output in 16.4 s (two `/v1/messages` round trips) with Qwen2.5-3B.
 
 ### Compatibility matrix
 
-| Capability | OpenCode CLI 1.18.35 | OpenCode Desktop | Claude Code 2.1.337 |
+Desktop column below is the supervised OpenCode Desktop 2.5.1 validation on
+native Windows against a WSL2 (mirrored networking) FreeHost backend running
+Qwen2.5-3B FP16 — see
+[the validated desktop workflow](#native-opencode-desktop-on-windows-freehost-in-wsl2).
+
+| Capability | OpenCode CLI 1.18.35 | OpenCode Desktop 2.5.1 (native Windows, WSL2 mirrored) | Claude Code 2.1.337 |
 |---|---|---|---|
-| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | Desktop server loaded `freehost` from config (V1 shape normalized; V2 shape also loaded); GUI picker unverified | `ANTHROPIC_BASE_URL` |
-| Endpoint used | `/v1/chat/completions` | `/v1/chat/completions` (via desktop server) | `/v1/messages` (stream) |
-| Streaming output | Yes, incremental | Turn completed via desktop server; SSE streaming verified from a Windows client | Yes, incremental |
-| Multi-turn roles | Yes | Yes, tool round-trip (`tool_calls` → tool result → final) via desktop server | Yes |
-| Model selection | `provider/model` | All 5 FreeHost models registered in the desktop server; session model set via its API; picker unverified | `ANTHROPIC_MODEL` |
-| Tool calls | Yes, harness executed `bash` | Yes, desktop server `shell` tool completed; GUI approval click unverified | Yes, harness executed `Bash` |
+| Configured provider | `@ai-sdk/openai-compatible`, `options.baseURL` | `freehost` loaded from config (V1 shape normalized; V2 shape also loaded), `{file:freehost-api-key}` auth, loopback `127.0.0.1` | `ANTHROPIC_BASE_URL` |
+| Endpoint used | `/v1/chat/completions` | `/v1/chat/completions` | `/v1/messages` (stream) |
+| Streaming output | Yes, incremental | Yes — streaming responses in supervised GUI sessions; SSE also verified from a Windows client | Yes, incremental |
+| Multi-turn roles | Yes | Yes, tool round-trip (`tool_calls` → tool result → final) in the GUI session | Yes |
+| Model selection | `provider/model` | All 5 FreeHost models listed in the GUI picker; Qwen2.5-3B selected in the picker. Known issue: FP16 and BNB4 3B entries share one display name | `ANTHROPIC_MODEL` |
+| Tool calls | Yes, harness executed `bash` | Yes, GUI `shell`/`write` tools executed and reported back; approval-click UI unverified (actions were auto-allowed) | Yes, harness executed `Bash` |
 | Tool results returned | Yes (OpenAI `role: tool`) | Yes, final answer reported the tool output | Yes (`tool_result` translated) |
 | Cancellation | Client close stops generation | Unverified on desktop | Client close stops generation |
 | Runtime loss | `503` with reason | Unverified on desktop | `503` with reason |
 | Context-window warning | N/A | Unverified on desktop | Warns for non-Claude IDs |
 | Best model for tool turns | Qwen2.5-3B | Qwen2.5-3B | Qwen2.5-3B |
-| Native desktop app (Windows) + WSL backend | — | See [docs/harness-compatibility.md](docs/harness-compatibility.md); CLI results do not count as desktop evidence | — |
-| Prompt-triggered startup (`ensure-ready` hook) | Yes — V1 plugin, live cold start from a stopped server (mock and real Colab) | V2 plugin live via Desktop CLI 2.5.1 standalone (mock); GUI itself not driven | Hook gating/launch validated in WSL (mock); full Claude session not yet exercised |
+| Native desktop app (Windows) + WSL backend | — | Yes: Desktop 2.5.1 on Windows, FreeHost in WSL2 mirrored networking, loopback-only bind, API-key auth. GUI driven via Windows UI Automation fallback in the supervised session; packaged Electron Playwright automation did not succeed and is not claimed. CLI results alone do not count as desktop evidence | — |
+| Prompt-triggered startup (`ensure-ready` hook) | Yes — V1 plugin, live cold start from a stopped server (mock and real Colab) | V2 plugin live via Desktop CLI 2.5.1 standalone (mock) | Hook gating/launch validated in WSL (mock); full Claude session not yet exercised |
 
 Tool calls are parsed from the model's `<tool_call>` block and emitted as one
 OpenAI `tool_calls` delta (or one Anthropic `tool_use` block) after generation
@@ -456,8 +516,8 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_COLAB_BIN` | `colab` | Path to the Colab CLI |
 | `FREEHOST_COLAB_SESSION` | `freehost` | Managed session name |
 | `FREEHOST_COLAB_GPU` | `T4` | `T4`, `L4`, `G4`, `A100`, `H100` |
-| `FREEHOST_MODEL` | `Qwen/Qwen2.5-1.5B-Instruct` | Hugging Face repo |
-| `FREEHOST_MODEL_ID` | `qwen2.5-1.5b-instruct` | ID exposed by the local API |
+| `FREEHOST_MODEL` | `Qwen/Qwen2.5-3B-Instruct` | Hugging Face repo |
+| `FREEHOST_MODEL_ID` | `qwen2.5-3b-instruct` | ID exposed by the local API. Set `qwen2.5-1.5b-instruct` for the lightweight, faster opt-in |
 | `FREEHOST_REMOTE_PORT` | `18080` | Loopback port on both ends |
 | `FREEHOST_SSH_KEY` | `~/.ssh/id_ed25519` | Key used for the SSH proxy |
 | `FREEHOST_BOOT_TIMEOUT` | `300` | Seconds to wait for the model |
@@ -496,10 +556,20 @@ roomy VM), after which remote metadata preflight resolves the real
 artifact size before download. The remote disk/reserve and cache-budget
 gates are never bypassed by the override.
 
+The default `qwen2.5-3b-instruct` needs more than the 1.5B opt-in on every axis:
+a 6.18 GB artifact (vs 3.10 GB), 7 GiB minimum RAM (vs 4 GiB), and 6.6 GB minimum
+VRAM at FP16 (vs 3.4 GB) — see the profile requirements printed by
+`freehost models`. Preflight checks those values before any download and fails
+with the measured vs required numbers when a runtime is short; the T4's ~15 GB
+VRAM fits either model comfortably. Explicit `FREEHOST_MODEL` /
+`FREEHOST_MODEL_ID` overrides are always preserved — the 3B change only moves the
+default, so set `FREEHOST_MODEL_ID=qwen2.5-1.5b-instruct` (and drop the 3B
+`FREEHOST_MODEL`) on constrained runtimes.
+
 | `FREEHOST_MODEL_ID` | Hugging Face repo | License | Artifact bytes | VRAM used on T4 (measured) | Notes |
 |---|---|---|---|---|---|
-| `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct` | Apache-2.0 | 3,098,973,447 | ~3.2 GB | Default. Weak tool selection. |
-| `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | 6,183,464,935 | ~6.3 GB | Recommended for harness tool loops. |
+| `qwen2.5-1.5b-instruct` | `Qwen/Qwen2.5-1.5B-Instruct` | Apache-2.0 | 3,098,973,447 | ~3.2 GB | Lightweight opt-in: roughly half the disk/RAM/VRAM of the default and faster, but weak tool selection. |
+| `qwen2.5-3b-instruct` | `Qwen/Qwen2.5-3B-Instruct` | Apache-2.0 | 6,183,464,935 | ~6.3 GB | Default. Recommended for harness tool loops. |
 | `qwen3-4b-instruct-2507` | `Qwen/Qwen3-4B-Instruct-2507` | Apache-2.0 | 8,060,917,568 | ~7.8 GB | Tool-capable; needs explicit tool instruction (see compatibility doc). |
 | `qwen2.5-coder-3b-instruct` | `Qwen/Qwen2.5-Coder-3B-Instruct` | Apache-2.0 | 6,183,465,285 | ~6.2 GB | Code-specialised; tool-call format is unstable (see compatibility doc). |
 | `qwen2.5-3b-instruct-bnb4` | `Qwen/Qwen2.5-3B-Instruct` | see repo LICENSE | 6,183,464,935 | 2,140,733,440 peak (measured) | Same weights at runtime-quantized 4-bit. T4-validated 2026-12-11/12: ~3× less VRAM than fp16, slower decode (~13 vs ~25 tok/s on short samples); coding, arithmetic, tool-use, streaming, and both API dialects pass. Not a consumer/setup default. |
@@ -616,8 +686,10 @@ Manual smoke test against a real GPU:
   while the tunnel is open (`HTTP 429`). FreeHost therefore launches the agent and
   runs diagnostics through the Jupyter kernel, not a second SSH session. If a
   previous SSH client died, `colab ssh --force` clears the stale session.
-- **Colab sessions expire.** Recovery currently means restarting FreeHost; the
-  tunnel is restarted automatically, but a stopped VM needs reprovisioning.
+- **Colab sessions expire — and free SSH-backed runtimes may be terminated
+  without warning.** See [Colab restrictions and runtime availability](#colab-restrictions-and-runtime-availability).
+  Recovery currently means restarting FreeHost; the tunnel is restarted
+  automatically, but a stopped VM needs reprovisioning.
 - **The HF cache has no hard quota of its own.** FreeHost enforces the budget
   before download using resolved artifact metadata and prunes inactive
   FreeHost-owned model dirs oldest-first; a model larger than

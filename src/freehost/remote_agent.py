@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 import uvicorn
 
-MODEL = os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
+MODEL = os.getenv("FREEHOST_MODEL", "Qwen/Qwen2.5-3B-Instruct")
 TOKEN = os.getenv("FREEHOST_INFERENCE_TOKEN", "")
 ENGINE = "transformers"
 QUANTIZATION = os.getenv("FREEHOST_QUANTIZATION", "fp16").strip().lower() or "fp16"
