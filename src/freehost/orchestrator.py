@@ -383,6 +383,8 @@ class RuntimeManager:
         self._probe_lock = asyncio.Lock()
 
     def start_background(self) -> None:
+        if self._task is not None and not self._task.done():
+            return
         self.status = "starting"
         self._task = asyncio.create_task(self._initialize())
 
@@ -460,9 +462,25 @@ class RuntimeManager:
 
     async def ensure_ready(self) -> RemoteInference:
         if self.status == "starting":
-            raise RuntimeUnavailable(
-                "Colab runtime is still provisioning; check /health and retry"
-            )
+            task = self._task
+            if task is None:
+                raise RuntimeUnavailable(
+                    "Colab runtime is still provisioning but no startup task is running"
+                )
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    raise RuntimeUnavailable(
+                        "FreeHost startup was cancelled before the runtime became ready"
+                    ) from None
+                raise
+            except Exception:
+                pass
+            if self.status == "starting":
+                raise RuntimeUnavailable(
+                    "Colab runtime provisioning ended without becoming ready"
+                )
         if self.status == "error":
             raise RuntimeUnavailable(self.error or "Colab runtime failed to start")
         if self.runtime is None:

@@ -268,6 +268,38 @@ evidence, and the server-API evidence above is not a substitute for the GUI
 steps. Re-running those steps from an unlocked desktop session closes the
 remaining acceptance criteria.
 
+## Prompt-triggered startup (#24–#27, 2026-12-14)
+
+All adapters call the single shared `freehost ensure-ready` command; no harness
+adapter duplicates startup, locking, or health polling. The API additionally
+waits for in-flight provisioning (`RuntimeManager.ensure_ready` shield-awaits
+the shared startup task), so a request submitted while the local API is up but
+Colab is still provisioning waits instead of receiving a temporary `503`.
+
+Live validation on this machine (Windows 11 + WSL2 Ubuntu, `google-colab-cli`
+0.8.1, Colab T4, Qwen2.5-1.5B fp16 for the real run):
+
+| Check | Result |
+|---|---|
+| OpenCode CLI 1.18.35 (Windows process) + V1 plugin, mock runtime, server stopped | Cold prompt launched FreeHost in WSL via `wsl.exe`, answer streamed (18.5 s total incl. OpenCode startup); second prompt warm in 8.6 s with the same server PID (no relaunch) |
+| Same, real Colab runtime, server stopped, no session | Cold prompt: Colab session created, model provisioned, original prompt answered; 120.9 s total. Warm prompt: 13.8 s, same server PID |
+| OpenCode Desktop CLI 2.5.1 (`--standalone run`) + V2 plugin, mock runtime, server stopped | `context` hook fired on `model.providerID`, launched FreeHost in WSL, prompt completed (15.0 s). The Desktop GUI itself was not driven (same single-instance/locked-session blocker as #22) |
+| Non-FreeHost provider selected | Plugin hook is a no-op (verified by direct hook invocation); Claude `--claude-hook` mode exits 0 without launching when `ANTHROPIC_BASE_URL` is not FreeHost |
+| Remote readiness (API up, provisioning in flight) | `/health` reported `starting`; a chat completion submitted immediately waited 65 s and returned HTTP 200 with the exact reply — no 503 |
+| Claude Code hook | `UserPromptSubmit` gating and launch validated by invoking `freehost ensure-ready --claude-hook` in WSL (mock): no-op for a non-FreeHost base URL, launches and returns `systemMessage` for the FreeHost base URL. A full Claude Code terminal/Desktop session with the hook installed was not exercised in this pass |
+| Codex | **Unsupported.** Codex `UserPromptSubmit` input carries only a model slug (no provider/base URL) and `PreModelRequest` is diagnostic-only (cannot block), so provider identity cannot be established without guessing from model names. No hook is installed for Codex |
+| Concurrency / cancellation | Covered by automated tests: concurrent waiters share one startup, cancelling one waiter does not cancel shared provisioning, failed startup surfaces its error to all waiters on both API protocols. Two live simultaneous prompts were not run |
+
+Implementation notes for the Windows path: the plugin prefers
+`FREEHOST_WSL_DISTRO` (else auto-discovers via `wsl.exe -l -q`, preferring
+Ubuntu, excluding Docker Desktop), then tries the configured `FREEHOST_BIN`,
+`~/.venvs/freehost/bin/freehost`, and `~/.local/bin/freehost` inside that
+distro. Candidate attempts are made from JS as simple commands — an inline
+shell `for` loop was tried first and found `wsl.exe` argv reconstruction empties
+its words. On this machine `~/.venvs/freehost/bin/freehost` was a stale entry
+point importing a missing package (pre-existing venv damage, not a plugin bug);
+`FREEHOST_BIN` pointing at a working launcher is the documented override.
+
 ## Responsibility split
 
 | Concern | Owner |

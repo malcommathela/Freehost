@@ -713,3 +713,56 @@ def test_anthropic_tool_result_messages_are_translated_to_tool_role():
     messages = runtime.payloads[0]["messages"]
     assert messages[1]["tool_calls"][0]["id"] == "call_1"
     assert messages[2] == {"role": "tool", "tool_call_id": "call_1", "content": "sunny"}
+
+
+def test_requests_wait_for_provisioning_on_both_protocols():
+    import asyncio
+    import threading
+
+    from freehost.orchestrator import Deployment, RuntimeManager
+
+    gate = threading.Event()
+    runtime = FakeRuntime()
+
+    class GatedOrchestrator:
+        starts = 0
+
+        async def start(self):
+            type(self).starts += 1
+            await asyncio.to_thread(gate.wait, 10)
+
+            class Session:
+                name = "freehost"
+
+            class Hardware:
+                def as_dict(self):
+                    return {}
+
+            return Deployment(session=Session(), hardware=Hardware(), tunnel=None, remote=runtime)
+
+        async def ensure_ready(self):
+            return None
+
+        async def stop(self):
+            pass
+
+    settings = Settings(runtime="colab", model="remote/model", model_id="freehost-test")
+    manager = RuntimeManager(settings)
+    manager.orchestrator = GatedOrchestrator()
+    client = TestClient(create_app(settings, manager=manager))
+    timer = threading.Timer(0.4, gate.set)
+    with client:
+        timer.start()
+        chat = client.post(
+            "/v1/chat/completions",
+            json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert chat.status_code == 200
+        assert chat.json()["choices"][0]["message"]["content"] == "Hello from FreeHost"
+        messages = client.post(
+            "/v1/messages",
+            json={"model": "claude-test", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert messages.status_code == 200
+        assert messages.json()["content"][0]["text"] == "Hello from FreeHost"
+    assert GatedOrchestrator.starts == 1

@@ -9,6 +9,8 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
+from urllib.parse import urlparse
 
 import httpx
 import uvicorn
@@ -23,6 +25,7 @@ from .config import (
     requirements_for,
 )
 from .errors import FreeHostError
+from .opencode_plugin import install_opencode_plugin, remove_opencode_plugin
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CONSUMER_MODELS = ("qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
@@ -324,6 +327,7 @@ def configure_opencode(
     model_id: str | None,
     api_key: str | None = None,
     version: int | None = None,
+    install_plugin: bool = True,
 ) -> Path:
     path = config_dir / "opencode.jsonc"
     data = load_json_object(path)
@@ -356,10 +360,24 @@ def configure_opencode(
             current["model"] = f"freehost/{model_id}"
 
     merge_json(path, mutate)
+    if install_plugin:
+        install_opencode_plugin(config_dir, detected)
+    else:
+        remove_opencode_plugin(config_dir)
     return path
 
 
-def configure_claude(settings: Settings, config_dir: Path, model_id: str, api_key: str) -> Path:
+CLAUDE_HOOK_COMMAND = "freehost ensure-ready --claude-hook"
+CLAUDE_HOOK_TIMEOUT = 960
+
+
+def configure_claude(
+    settings: Settings,
+    config_dir: Path,
+    model_id: str,
+    api_key: str,
+    install_startup_hook: bool = True,
+) -> Path:
     path = config_dir / "settings.json"
 
     def mutate(current: dict) -> None:
@@ -369,6 +387,37 @@ def configure_claude(settings: Settings, config_dir: Path, model_id: str, api_ke
         env["ANTHROPIC_MODEL"] = model_id
         env["ANTHROPIC_SMALL_FAST_MODEL"] = model_id
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+        groups = current.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
+        if install_startup_hook:
+            ours = {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": CLAUDE_HOOK_COMMAND,
+                        "timeout": CLAUDE_HOOK_TIMEOUT,
+                    }
+                ]
+            }
+            kept = [
+                group
+                for group in groups
+                if not any(
+                    str(handler.get("command", "")).startswith("freehost ensure-ready")
+                    for handler in group.get("hooks", [])
+                    if isinstance(handler, dict)
+                )
+            ]
+            groups[:] = [*kept, ours]
+        else:
+            groups[:] = [
+                group
+                for group in groups
+                if not any(
+                    str(handler.get("command", "")).startswith("freehost ensure-ready")
+                    for handler in group.get("hooks", [])
+                    if isinstance(handler, dict)
+                )
+            ]
 
     merge_json(path, mutate)
     return path
@@ -475,13 +524,21 @@ def run_setup(args, settings: Settings) -> int:
     if not args.no_opencode:
         config_dir = resolve_opencode_config_dir(args.opencode_config_dir, args.opencode_target)
         path = configure_opencode(
-            chosen, config_dir, model_id, api_key=api_key, version=args.opencode_version
+            chosen,
+            config_dir,
+            model_id,
+            api_key=api_key,
+            version=args.opencode_version,
+            install_plugin=not args.no_opencode_startup_plugin,
         )
         print(f"OpenCode: configured {path}")
         print(f"OpenCode API key file: {config_dir / API_KEY_FILE_NAME} (value not shown)")
     if not args.no_claude:
         config_dir = Path(args.claude_config_dir).expanduser() if args.claude_config_dir else Path.home() / ".claude"
-        path = configure_claude(chosen, config_dir, model_id, api_key)
+        path = configure_claude(
+            chosen, config_dir, model_id, api_key,
+            install_startup_hook=not args.no_claude_startup_hook,
+        )
         print(f"Claude Code: configured {path}")
     print("Next steps:")
     print(f"  export FREEHOST_MODEL_ID={model_id}")
@@ -560,6 +617,255 @@ print("FREEHOST_CACHE_JSON=" + json.dumps(result))
 """
 
 
+DEFAULT_ENSURE_READY_TIMEOUT = 900.0
+STARTUP_LOCK_STALE_SECONDS = 120.0
+SERVER_LOG_NAME = "server.log"
+SERVER_PID_NAME = "server.pid"
+STARTUP_LOCK_NAME = "startup.lock"
+
+
+def resolved_api_key(settings: Settings) -> str:
+    return settings.api_key.strip() or read_api_key_file()
+
+
+def _probe_http(settings: Settings, path: str, *, headers: dict | None = None):
+    host = "127.0.0.1" if settings.host == "localhost" else settings.host
+    with httpx.Client(timeout=3.0, trust_env=False) as client:
+        return client.get(f"http://{host}:{settings.port}{path}", headers=headers or {})
+
+
+def _is_freehost_health(settings: Settings, payload) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    runtime = payload.get("runtime")
+    if runtime not in {"colab", "mock"}:
+        return False
+    if runtime == "mock":
+        return True
+    return payload.get("model") in {settings.model_id, settings.model} or not payload.get("model")
+
+
+def probe_freehost(settings: Settings) -> tuple[str, dict]:
+    try:
+        response = _probe_http(settings, "/health")
+    except (httpx.HTTPError, OSError):
+        return "absent", {}
+    try:
+        payload = response.json()
+    except ValueError:
+        return "wrong", {}
+    if response.status_code != 200 or not _is_freehost_health(settings, payload):
+        return "wrong", payload if isinstance(payload, dict) else {}
+    key = resolved_api_key(settings)
+    if key:
+        try:
+            models = _probe_http(settings, "/v1/models", headers={"Authorization": f"Bearer {key}"})
+        except (httpx.HTTPError, OSError):
+            return "auth", payload
+        if models.status_code == 401:
+            return "auth", payload
+    if payload.get("ready") is True:
+        return "ready", payload
+    if payload.get("status") == "error":
+        return "error", payload
+    return "starting", payload
+
+
+class StartupLock:
+    def __init__(self, path: Path, *, stale_seconds: float = STARTUP_LOCK_STALE_SECONDS):
+        self.path = path
+        self.stale_seconds = stale_seconds
+        self.acquired = False
+
+    def acquire(self, timeout: float) -> bool:
+        deadline = time.monotonic() + max(timeout, 0.0)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            try:
+                self.path.mkdir()
+                (self.path / "owner").write_text(str(os.getpid()), encoding="utf-8")
+                self.acquired = True
+                return True
+            except FileExistsError:
+                try:
+                    age = time.time() - self.path.stat().st_mtime
+                except OSError:
+                    age = 0.0
+                if age > self.stale_seconds:
+                    shutil.rmtree(self.path, ignore_errors=True)
+                    continue
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.2)
+            except OSError:
+                return False
+
+    def release(self) -> None:
+        if self.acquired:
+            shutil.rmtree(self.path, ignore_errors=True)
+            self.acquired = False
+
+
+def launch_freehost(settings: Settings, config_dir: Path):
+    config_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    if "FREEHOST_RUNTIME" not in env:
+        env["FREEHOST_RUNTIME"] = "colab"
+    env["FREEHOST_HOST"] = settings.host
+    env["FREEHOST_PORT"] = str(settings.port)
+    env["FREEHOST_MODEL_ID"] = settings.model_id
+    env["FREEHOST_MODEL"] = settings.model
+    key = resolved_api_key(settings)
+    if key:
+        env["FREEHOST_API_KEY"] = key
+    log_path = config_dir / SERVER_LOG_NAME
+    log_handle = open(log_path, "ab")
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": log_handle,
+        "stderr": subprocess.STDOUT,
+        "env": env,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        child = subprocess.Popen(
+            [sys.executable, "-m", "freehost.main", "serve",
+             "--host", settings.host, "--port", str(settings.port)],
+            **kwargs,
+        )
+    finally:
+        log_handle.close()
+    (config_dir / SERVER_PID_NAME).write_text(str(child.pid), encoding="utf-8")
+    return child
+
+
+def _stage_message(state: str, payload: dict) -> str:
+    status = payload.get("status") or state
+    if status == "starting":
+        return "FreeHost is starting: connecting to Colab and provisioning the remote runtime..."
+    if status == "degraded":
+        detail = payload.get("recovery_error") or "remote runtime is recovering"
+        return f"FreeHost is waiting for the remote runtime ({detail})..."
+    return f"FreeHost is starting (status: {status})..."
+
+
+def claude_hook_applies(settings: Settings) -> bool:
+    parsed = urlparse(os.getenv("ANTHROPIC_BASE_URL", ""))
+    if not parsed.hostname:
+        return False
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    host = "127.0.0.1" if parsed.hostname == "localhost" else parsed.hostname
+    configured = "127.0.0.1" if settings.host == "localhost" else settings.host
+    return host == configured and port == settings.port
+
+
+def run_ensure_ready(settings: Settings, timeout: float, *, probe=None, launch=None) -> int:
+    probe = probe or probe_freehost
+    launch = launch or launch_freehost
+    config_dir = freehost_config_dir()
+    deadline = time.monotonic() + max(timeout, 0.0)
+    state, payload = probe(settings)
+    if state == "auth":
+        print(
+            "FreeHost is reachable but rejects the configured API key. "
+            "Re-run `freehost setup` so the harness key and the server key match.",
+            file=sys.stderr,
+        )
+        return 1
+    if state == "wrong":
+        print(
+            f"Something that is not FreeHost is responding at {settings.host}:{settings.port}; "
+            "refusing to start another FreeHost process on top of it.",
+            file=sys.stderr,
+        )
+        return 1
+    if state == "error":
+        print(
+            f"FreeHost startup failed: {payload.get('error') or 'unknown error'}. "
+            f"See {config_dir / SERVER_LOG_NAME} or run `freehost doctor`.",
+            file=sys.stderr,
+        )
+        return 1
+    if state == "ready":
+        print(f"FreeHost ready at http://{settings.host}:{settings.port} (model {payload.get('model') or settings.model_id})")
+        return 0
+
+    child = None
+    if state == "absent":
+        remaining = max(deadline - time.monotonic(), 0.0)
+        lock = StartupLock(config_dir / STARTUP_LOCK_NAME)
+        if lock.acquire(min(STARTUP_LOCK_STALE_SECONDS, remaining)):
+            try:
+                state, payload = probe(settings)
+                if state == "absent":
+                    print("FreeHost is not running; starting it now (first start can take several minutes)...", file=sys.stderr)
+                    try:
+                        child = launch(settings, config_dir)
+                    except OSError as exc:
+                        print(f"Failed to launch FreeHost: {exc}", file=sys.stderr)
+                        return 1
+                elif state == "ready":
+                    print(f"FreeHost ready at http://{settings.host}:{settings.port} (model {payload.get('model') or settings.model_id})")
+                    return 0
+                elif state == "auth":
+                    print("FreeHost is reachable but rejects the configured API key.", file=sys.stderr)
+                    return 1
+                elif state == "wrong":
+                    print(f"Something that is not FreeHost is responding at {settings.host}:{settings.port}.", file=sys.stderr)
+                    return 1
+                elif state == "error":
+                    print(f"FreeHost startup failed: {payload.get('error') or 'unknown error'}.", file=sys.stderr)
+                    return 1
+            finally:
+                lock.release()
+        else:
+            print("Another FreeHost startup is already in progress; waiting for it...", file=sys.stderr)
+
+    last_stage = ""
+    while time.monotonic() < deadline:
+        if child is not None and child.poll() is not None:
+            state, payload = probe(settings)
+            if state != "ready":
+                print(
+                    f"FreeHost process exited during startup (code {child.returncode}). "
+                    f"See {config_dir / SERVER_LOG_NAME} or run `freehost doctor`.",
+                    file=sys.stderr,
+                )
+                return 1
+        state, payload = probe(settings)
+        if state == "ready":
+            print(f"FreeHost ready at http://{settings.host}:{settings.port} (model {payload.get('model') or settings.model_id})")
+            return 0
+        if state == "auth":
+            print("FreeHost is reachable but rejects the configured API key.", file=sys.stderr)
+            return 1
+        if state == "wrong":
+            print(f"Something that is not FreeHost is responding at {settings.host}:{settings.port}.", file=sys.stderr)
+            return 1
+        if state == "error":
+            print(
+                f"FreeHost startup failed: {payload.get('error') or 'unknown error'}. "
+                f"See {config_dir / SERVER_LOG_NAME} or run `freehost doctor`.",
+                file=sys.stderr,
+            )
+            return 1
+        stage = _stage_message(state, payload)
+        if stage != last_stage:
+            print(stage, file=sys.stderr)
+            last_stage = stage
+        time.sleep(min(2.0, max(deadline - time.monotonic(), 0.01)))
+    print(
+        f"FreeHost did not become ready within {timeout:.0f}s. "
+        f"Check {config_dir / SERVER_LOG_NAME}, run `freehost doctor`, and check Colab quota/authentication.",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def run_cache(settings: Settings, action: str) -> int:
     if action == "prune":
         body = (
@@ -626,6 +932,19 @@ def run() -> None:
     cache_sub.add_parser("status", help="show remote cache usage")
     cache_sub.add_parser("prune", help="delete inactive cached models down to the cache budget")
     subcommands.add_parser("doctor", help="check prerequisites and runtime reachability")
+    ensure_ready = subcommands.add_parser(
+        "ensure-ready",
+        help="start FreeHost if needed and wait until the configured model is ready",
+    )
+    ensure_ready.add_argument("--timeout", type=float, default=None, help="cold-start timeout in seconds")
+    ensure_ready.add_argument("--host", default=None)
+    ensure_ready.add_argument("--port", type=int, default=None)
+    ensure_ready.add_argument("--model-id", default=None)
+    ensure_ready.add_argument(
+        "--claude-hook",
+        action="store_true",
+        help="Claude Code UserPromptSubmit mode: no-op unless ANTHROPIC_BASE_URL points at FreeHost",
+    )
     setup_parser = subcommands.add_parser("setup", help="check prerequisites, choose a model, and configure harnesses")
     setup_parser.add_argument("--model", choices=list(CONSUMER_MODELS), default=None)
     setup_parser.add_argument("--no-opencode", action="store_true")
@@ -634,6 +953,8 @@ def run() -> None:
     setup_parser.add_argument("--opencode-target", choices=["auto", "linux", "windows"], default="auto")
     setup_parser.add_argument("--opencode-version", type=int, choices=[1, 2], default=None)
     setup_parser.add_argument("--claude-config-dir", default=None)
+    setup_parser.add_argument("--no-opencode-startup-plugin", action="store_true")
+    setup_parser.add_argument("--no-claude-startup-hook", action="store_true")
     configure_parser = subcommands.add_parser("configure", help="write harness configuration")
     configure_sub = configure_parser.add_subparsers(dest="configure_target", required=True)
     oc = configure_sub.add_parser("opencode", help="configure OpenCode")
@@ -641,9 +962,11 @@ def run() -> None:
     oc.add_argument("--config-dir", "--opencode-config-dir", dest="config_dir", default=None)
     oc.add_argument("--target", choices=["auto", "linux", "windows"], default="auto")
     oc.add_argument("--version", type=int, choices=[1, 2], default=None, dest="opencode_version")
+    oc.add_argument("--no-startup-plugin", action="store_true")
     cl = configure_sub.add_parser("claude", help="configure Claude Code")
     cl.add_argument("--model", choices=list(OPENCODE_MODELS), default=CONSUMER_MODELS[0])
     cl.add_argument("--config-dir", default=None)
+    cl.add_argument("--no-startup-hook", action="store_true")
     args = parser.parse_args()
     args.command = {"start": "serve", "stop": "down"}.get(args.command, args.command)
 
@@ -675,11 +998,19 @@ def run() -> None:
         if args.configure_target == "opencode":
             config_dir = resolve_opencode_config_dir(args.config_dir, args.target)
             path = configure_opencode(
-                settings, config_dir, args.model, api_key=api_key, version=args.opencode_version
+                settings,
+                config_dir,
+                args.model,
+                api_key=api_key,
+                version=args.opencode_version,
+                install_plugin=not args.no_startup_plugin,
             )
         else:
             config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".claude"
-            path = configure_claude(settings, config_dir, args.model, api_key)
+            path = configure_claude(
+                settings, config_dir, args.model, api_key,
+                install_startup_hook=not args.no_startup_hook,
+            )
         print(f"Configured {path} (API key stored at {api_key_path()}, not shown)")
         return
 
@@ -701,6 +1032,50 @@ def run() -> None:
         result = cli.exec_python(settings.colab_session, _STATUS_SCRIPT)
         print(result.stdout.strip())
         return
+
+    if args.command == "ensure-ready":
+        if args.host is not None or args.port is not None or args.model_id is not None:
+            changes = {}
+            if args.host is not None:
+                changes["host"] = args.host
+            if args.port is not None:
+                changes["port"] = args.port
+            if args.model_id is not None:
+                changes["model_id"] = args.model_id
+                profile = model_profile(args.model_id)
+                if profile is not None:
+                    changes["model"] = profile.hf_id
+                    changes["context_tokens"] = profile.context_tokens
+                    changes["output_tokens"] = profile.output_tokens
+            settings = replace(settings, **changes)
+        ensure_loopback(settings.host)
+        if not settings.api_key:
+            file_key = read_api_key_file()
+            if file_key:
+                settings = replace(settings, api_key=file_key)
+        timeout = DEFAULT_ENSURE_READY_TIMEOUT
+        env_timeout = os.getenv("FREEHOST_ENSURE_READY_TIMEOUT")
+        if env_timeout:
+            try:
+                timeout = float(env_timeout)
+            except ValueError as exc:
+                raise SystemExit(f"invalid FREEHOST_ENSURE_READY_TIMEOUT '{env_timeout}'") from exc
+        if args.timeout is not None:
+            timeout = args.timeout
+        if getattr(args, "claude_hook", False):
+            if not claude_hook_applies(settings):
+                raise SystemExit(0)
+            rc = run_ensure_ready(settings, timeout)
+            if rc != 0:
+                print(
+                    "FreeHost did not become ready; your prompt was not sent. "
+                    "Fix the problem above and resubmit the same prompt.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(2)
+            print(json.dumps({"systemMessage": "FreeHost is ready."}))
+            raise SystemExit(0)
+        raise SystemExit(run_ensure_ready(settings, timeout))
 
     if settings.runtime not in {"mock", "colab"}:
         raise SystemExit(
