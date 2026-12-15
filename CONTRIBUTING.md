@@ -6,6 +6,8 @@ native Windows. See the [README](README.md) for the full install and quick start
 ## Development setup
 
 ```bash
+git clone https://github.com/malcommathela/Freehost.git
+cd Freehost
 uv venv ~/.venvs/freehost
 source ~/.venvs/freehost/bin/activate
 uv pip install -e ".[dev]"

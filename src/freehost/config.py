@@ -23,6 +23,7 @@ class ModelProfile:
 
 
 _GIB = 1024**3
+DEFAULT_MODEL_ID = "qwen2.5-3b-instruct"
 MODEL_PROFILES: dict[str, ModelProfile] = {
     profile.model_id: profile
     for profile in (
@@ -284,8 +285,8 @@ class Settings:
     colab_bin: str = "colab"
     colab_session: str = "freehost"
     colab_gpu: str = "T4"
-    model: str = "Qwen/Qwen2.5-1.5B-Instruct"
-    model_id: str = "qwen2.5-1.5b-instruct"
+    model: str = "Qwen/Qwen2.5-3B-Instruct"
+    model_id: str = DEFAULT_MODEL_ID
     remote_port: int = 18080
     ssh_key: str = "~/.ssh/id_ed25519"
     boot_timeout: float = 300.0
@@ -310,7 +311,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        model_id = os.getenv("FREEHOST_MODEL_ID", "qwen2.5-1.5b-instruct")
+        model_id = os.getenv("FREEHOST_MODEL_ID", DEFAULT_MODEL_ID)
         profile = MODEL_PROFILES.get(model_id)
         explicit_model = os.getenv("FREEHOST_MODEL")
         if profile is None and explicit_model is None and "FREEHOST_MODEL_ID" in os.environ:
@@ -324,7 +325,7 @@ class Settings:
         elif profile is not None:
             model = profile.hf_id
         else:
-            model = "Qwen/Qwen2.5-1.5B-Instruct"
+            model = MODEL_PROFILES[DEFAULT_MODEL_ID].hf_id
         default_context = str(profile.context_tokens) if profile else "32768"
         default_output = str(profile.output_tokens) if profile else "2048"
         return cls(

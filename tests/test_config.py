@@ -21,12 +21,21 @@ def clean_model_env(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_default_selection_is_qwen25_15b():
+def test_default_selection_is_qwen25_3b():
+    settings = Settings.from_env()
+    assert settings.model_id == "qwen2.5-3b-instruct"
+    assert settings.model == "Qwen/Qwen2.5-3B-Instruct"
+    assert settings.context_tokens == 32768
+    assert settings.output_tokens == 2048
+    assert Settings().model_id == "qwen2.5-3b-instruct"
+    assert Settings().model == "Qwen/Qwen2.5-3B-Instruct"
+
+
+def test_lightweight_15b_remains_available_as_opt_in(monkeypatch):
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen2.5-1.5b-instruct")
     settings = Settings.from_env()
     assert settings.model_id == "qwen2.5-1.5b-instruct"
     assert settings.model == "Qwen/Qwen2.5-1.5B-Instruct"
-    assert settings.context_tokens == 32768
-    assert settings.output_tokens == 2048
 
 
 def test_model_id_selects_profile(monkeypatch):
@@ -105,7 +114,7 @@ def test_profiles_are_isolated_and_complete():
     for profile in MODEL_PROFILES.values():
         assert profile.context_tokens == 32768
         assert profile.output_tokens == 2048
-    assert Settings().model_id == "qwen2.5-1.5b-instruct"
+    assert Settings().model_id == "qwen2.5-3b-instruct"
 
 
 def test_all_profiles_carry_requirements_and_provenance():

@@ -17,6 +17,7 @@ import uvicorn
 
 from .colab import ColabCLI
 from .config import (
+    DEFAULT_MODEL_ID,
     MODEL_PROFILES,
     Settings,
     freehost_config_dir,
@@ -28,7 +29,7 @@ from .errors import FreeHostError
 from .opencode_plugin import install_opencode_plugin, remove_opencode_plugin
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-CONSUMER_MODELS = ("qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
+CONSUMER_MODELS = (DEFAULT_MODEL_ID, "qwen3-4b-instruct-2507", "qwen2.5-coder-3b-instruct")
 OPENCODE_MODELS = tuple(MODEL_PROFILES)
 API_KEY_FILE_NAME = "freehost-api-key"
 API_KEY_FILE_TEMPLATE = "{file:freehost-api-key}"
@@ -964,7 +965,7 @@ def run() -> None:
     oc.add_argument("--version", type=int, choices=[1, 2], default=None, dest="opencode_version")
     oc.add_argument("--no-startup-plugin", action="store_true")
     cl = configure_sub.add_parser("claude", help="configure Claude Code")
-    cl.add_argument("--model", choices=list(OPENCODE_MODELS), default=CONSUMER_MODELS[0])
+    cl.add_argument("--model", choices=list(OPENCODE_MODELS), default=None)
     cl.add_argument("--config-dir", default=None)
     cl.add_argument("--no-startup-hook", action="store_true")
     args = parser.parse_args()
@@ -1000,7 +1001,7 @@ def run() -> None:
             path = configure_opencode(
                 settings,
                 config_dir,
-                args.model,
+                args.model or settings.model_id,
                 api_key=api_key,
                 version=args.opencode_version,
                 install_plugin=not args.no_startup_plugin,
@@ -1008,7 +1009,7 @@ def run() -> None:
         else:
             config_dir = Path(args.config_dir).expanduser() if args.config_dir else Path.home() / ".claude"
             path = configure_claude(
-                settings, config_dir, args.model, api_key,
+                settings, config_dir, args.model or settings.model_id, api_key,
                 install_startup_hook=not args.no_startup_hook,
             )
         print(f"Configured {path} (API key stored at {api_key_path()}, not shown)")

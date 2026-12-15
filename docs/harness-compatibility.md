@@ -268,6 +268,20 @@ evidence, and the server-API evidence above is not a substitute for the GUI
 steps. Re-running those steps from an unlocked desktop session closes the
 remaining acceptance criteria.
 
+### Supervised desktop follow-up (supersedes the picker/steering limits above)
+
+A later supervised session in the native Windows OpenCode Desktop 2.5.1 app
+against the WSL2 mirrored-networking backend (Qwen2.5-3B FP16, loopback bind,
+`{file:freehost-api-key}` authentication) verified: FreeHost models visible in
+the GUI model picker with Qwen2.5-3B selected there, streaming responses, and
+shell/write tool execution whose results were reported back in the app. The
+README compatibility matrix reflects this validation. The GUI was driven with
+Windows UI Automation as a fallback under supervision; packaged Electron
+Playwright automation did not succeed for this app and is not claimed as
+evidence. Still unverified/limitations: tool-approval clicking (tested actions
+were auto-allowed, so no approval prompt appeared), and the FP16/BNB4 3B picker
+entries share one display name.
+
 ## Prompt-triggered startup (#24–#27, 2026-12-14)
 
 All adapters call the single shared `freehost ensure-ready` command; no harness

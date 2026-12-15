@@ -636,6 +636,82 @@ def test_resolve_windows_target_outside_wsl_or_windows_refuses(tmp_path):
         )
 
 
+def test_setup_without_model_defaults_to_qwen25_3b(monkeypatch, tmp_path, capsys):
+    settings = doctor_settings(monkeypatch, tmp_path)
+    assert settings is not None
+    monkeypatch.setattr(main, "ColabCLI", FakeColabOk)
+    monkeypatch.delenv("FREEHOST_MODEL_ID", raising=False)
+    monkeypatch.delenv("FREEHOST_MODEL", raising=False)
+    oc_dir = tmp_path / "oc-default"
+    cl_dir = tmp_path / "cl-default"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "freehost", "setup",
+            "--opencode-config-dir", str(oc_dir),
+            "--claude-config-dir", str(cl_dir),
+        ],
+    )
+    with pytest.raises(SystemExit) as raised:
+        main.run()
+    assert raised.value.code == 0
+    assert "Selected model: qwen2.5-3b-instruct" in capsys.readouterr().out
+    oc_data = json.loads((oc_dir / "opencode.jsonc").read_text())
+    assert oc_data["model"] == "freehost/qwen2.5-3b-instruct"
+    cl_data = json.loads((cl_dir / "settings.json").read_text())
+    assert cl_data["env"]["ANTHROPIC_MODEL"] == "qwen2.5-3b-instruct"
+    assert cl_data["env"]["ANTHROPIC_SMALL_FAST_MODEL"] == "qwen2.5-3b-instruct"
+
+
+def test_configure_commands_default_to_qwen25_3b_and_respect_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("FREEHOST_RUNTIME", "mock")
+    monkeypatch.delenv("FREEHOST_API_KEY", raising=False)
+    monkeypatch.delenv("FREEHOST_MODEL", raising=False)
+    monkeypatch.delenv("FREEHOST_MODEL_ID", raising=False)
+    oc_dir = tmp_path / "oc-cfg-default"
+    monkeypatch.setattr(
+        "sys.argv",
+        ["freehost", "configure", "opencode", "--config-dir", str(oc_dir)],
+    )
+    main.run()
+    data = json.loads((oc_dir / "opencode.jsonc").read_text())
+    assert data["model"] == "freehost/qwen2.5-3b-instruct"
+
+    monkeypatch.setenv("FREEHOST_MODEL_ID", "qwen2.5-1.5b-instruct")
+    oc_dir_15 = tmp_path / "oc-cfg-15b"
+    monkeypatch.setattr(
+        "sys.argv",
+        ["freehost", "configure", "opencode", "--config-dir", str(oc_dir_15)],
+    )
+    main.run()
+    data_15 = json.loads((oc_dir_15 / "opencode.jsonc").read_text())
+    assert data_15["model"] == "freehost/qwen2.5-1.5b-instruct"
+
+    monkeypatch.delenv("FREEHOST_MODEL_ID", raising=False)
+    cl_dir = tmp_path / "cl-cfg-default"
+    monkeypatch.setattr(
+        "sys.argv",
+        ["freehost", "configure", "claude", "--config-dir", str(cl_dir)],
+    )
+    main.run()
+    cl_data = json.loads((cl_dir / "settings.json").read_text())
+    assert cl_data["env"]["ANTHROPIC_MODEL"] == "qwen2.5-3b-instruct"
+    assert cl_data["env"]["ANTHROPIC_SMALL_FAST_MODEL"] == "qwen2.5-3b-instruct"
+
+    cl_dir_15 = tmp_path / "cl-cfg-15b"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "freehost", "configure", "claude",
+            "--config-dir", str(cl_dir_15), "--model", "qwen2.5-1.5b-instruct",
+        ],
+    )
+    main.run()
+    cl_15 = json.loads((cl_dir_15 / "settings.json").read_text())
+    assert cl_15["env"]["ANTHROPIC_MODEL"] == "qwen2.5-1.5b-instruct"
+
+
 def test_configure_opencode_command_writes_v1_when_requested(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FREEHOST_RUNTIME", "mock")
