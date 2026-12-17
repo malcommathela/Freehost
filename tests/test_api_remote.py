@@ -766,3 +766,147 @@ def test_requests_wait_for_provisioning_on_both_protocols():
         assert messages.status_code == 200
         assert messages.json()["content"][0]["text"] == "Hello from FreeHost"
     assert GatedOrchestrator.starts == 1
+
+
+class LosingRuntime(FakeRuntime):
+    def __init__(self) -> None:
+        super().__init__()
+        self.stream_calls = 0
+        self.complete_calls = 0
+
+    async def stream_chat(self, payload):
+        self.stream_calls += 1
+        yield {
+            "id": "chatcmpl-test",
+            "object": "chat.completion.chunk",
+            "model": "remote/model",
+            "choices": [{"index": 0, "delta": {"content": "Hello"}, "finish_reason": None}],
+        }
+        from freehost.errors import TunnelError
+
+        raise TunnelError("ssh tunnel lost")
+
+    async def complete_chat(self, payload):
+        self.complete_calls += 1
+        from freehost.errors import TunnelError
+
+        raise TunnelError("ssh tunnel lost")
+
+
+def test_openai_runtime_loss_mid_stream_is_interrupted_not_replayed():
+    runtime = LosingRuntime()
+    client = client_for(runtime)
+    response = client.post(
+        "/v1/chat/completions",
+        json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+    )
+    assert response.status_code == 200
+    body = response.text
+    assert '"content": "Hello"' in body
+    assert "interrupted before completion" in body
+    assert "not replayed" in body
+    assert "retry the request" in body
+    assert '"finish_reason": "stop"' not in body
+    assert "data: [DONE]" in body
+    assert runtime.stream_calls == 1
+
+
+def test_anthropic_runtime_loss_mid_stream_sends_error_without_completion():
+    runtime = LosingRuntime()
+    client = client_for(runtime)
+    response = client.post(
+        "/v1/messages",
+        json={"model": "claude-test", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}], "stream": True},
+    )
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    kinds = [kind for kind, _ in events]
+    assert "error" in kinds
+    assert "message_stop" not in kinds
+    error = [payload for kind, payload in events if kind == "error"][0]
+    assert "interrupted before completion" in error["error"]["message"]
+    assert runtime.stream_calls == 1
+
+
+def test_runtime_loss_non_streaming_both_protocols_is_actionable_502():
+    runtime = LosingRuntime()
+    client = client_for(runtime)
+    openai = client.post(
+        "/v1/chat/completions",
+        json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert openai.status_code == 502
+    assert "not replayed" in openai.json()["detail"]
+    anthropic = client.post(
+        "/v1/messages",
+        json={"model": "claude-test", "max_tokens": 64, "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert anthropic.status_code == 502
+    assert "retry the request" in anthropic.json()["detail"]
+    assert runtime.complete_calls == 2
+
+
+def test_stream_cancellation_does_not_block_other_requests():
+    import asyncio
+
+    import httpx
+
+    class SlowRuntime(FakeRuntime):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.closed = False
+
+        async def stream_chat(self, payload):
+            try:
+                yield {
+                    "id": "chatcmpl-slow",
+                    "object": "chat.completion.chunk",
+                    "model": "remote/model",
+                    "choices": [{"index": 0, "delta": {"content": "Hello"}, "finish_reason": None}],
+                }
+                self.started.set()
+                await self.release.wait()
+                yield {
+                    "id": "chatcmpl-slow",
+                    "object": "chat.completion.chunk",
+                    "model": "remote/model",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+            finally:
+                self.closed = True
+
+    async def scenario():
+        runtime = SlowRuntime()
+        settings = Settings(runtime="colab", model="remote/model", model_id="freehost-test")
+        app = create_app(settings, runtime=runtime)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async def first():
+                async with client.stream(
+                    "POST",
+                    "/v1/chat/completions",
+                    json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}], "stream": True},
+                ) as response:
+                    assert response.status_code == 200
+                    async for _line in response.aiter_lines():
+                        pass
+
+            task = asyncio.create_task(first())
+            await asyncio.wait_for(runtime.started.wait(), 5)
+            other = await client.post(
+                "/v1/chat/completions",
+                json={"model": "freehost-test", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert other.status_code == 200
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            runtime.release.set()
+            await asyncio.sleep(0.1)
+            assert runtime.closed
+
+    asyncio.run(scenario())

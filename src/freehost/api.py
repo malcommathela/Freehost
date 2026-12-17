@@ -277,6 +277,14 @@ def sse_data(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _interruption_message(exc: FreeHostError) -> str:
+    return (
+        redact_secret(str(exc))
+        + " The generation was interrupted before completion and was not replayed; "
+        "retry the request."
+    )
+
+
 def _http_error(exc: FreeHostError) -> HTTPException:
     detail = redact_secret(str(exc))
     if isinstance(exc, (UnsupportedContent, InvalidRequest)):
@@ -286,7 +294,9 @@ def _http_error(exc: FreeHostError) -> HTTPException:
     if isinstance(exc, (RuntimeUnavailable, ColabAuthRequired, ColabNotInstalled, ColabQuotaExceeded)):
         return HTTPException(status_code=503, detail=detail)
     if isinstance(exc, TunnelError):
-        return HTTPException(status_code=502, detail=detail)
+        return HTTPException(status_code=502, detail=_interruption_message(exc))
+    if isinstance(exc, RemoteInferenceError) and (exc.status_code is None or exc.status_code >= 500):
+        return HTTPException(status_code=502, detail=_interruption_message(exc))
     return HTTPException(status_code=502, detail=detail)
 
 
@@ -441,8 +451,10 @@ def create_app(
                             break
                         yield sse_data(_rewrite(item, model_id()))
                 except FreeHostError as exc:
-                    log.warning("stream failed: %s", exc)
-                    yield sse_data({"error": {"message": str(exc), "type": "freehost_error"}})
+                    log.warning("stream failed: %s", redact_secret(str(exc)))
+                    yield sse_data(
+                        {"error": {"message": _interruption_message(exc), "type": "freehost_error"}}
+                    )
                 finally:
                     await stream.aclose()
                 yield "data: [DONE]\n\n"
@@ -583,7 +595,10 @@ def create_app(
             except FreeHostError as exc:
                 yield sse_event(
                     "error",
-                    {"type": "error", "error": {"type": "api_error", "message": str(exc)}},
+                    {
+                        "type": "error",
+                        "error": {"type": "api_error", "message": _interruption_message(exc)},
+                    },
                 )
                 return
             finally:
