@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from .errors import RemoteInferenceError, TunnelError
+from .errors import RemoteInferenceError, TunnelError, redact_secret
 
 
 async def iter_sse(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
@@ -23,7 +23,7 @@ async def iter_sse(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
                     yield json.loads(raw)
                 except json.JSONDecodeError as exc:
                     raise RemoteInferenceError(
-                        f"remote sent malformed SSE data: {raw[:200]}"
+                        f"remote sent malformed SSE data: {redact_secret(raw[:200])}"
                     ) from exc
             continue
         if line.startswith(":"):
@@ -71,7 +71,7 @@ class RemoteInference:
             )
         except httpx.HTTPError as exc:
             raise TunnelError(
-                f"remote inference is unreachable through the tunnel: {exc}"
+                f"remote inference is unreachable through the tunnel: {redact_secret(str(exc), [self.token])}"
             ) from exc
         if response.status_code in (200, 503):
             try:
@@ -88,10 +88,10 @@ class RemoteInference:
         try:
             response = await self._client.get("/cache", headers=self._headers(), timeout=15.0)
         except httpx.HTTPError as exc:
-            raise TunnelError(f"remote cache status is unreachable: {exc}") from exc
+            raise TunnelError(f"remote cache status is unreachable: {redact_secret(str(exc), [self.token])}") from exc
         if response.status_code != 200:
             raise RemoteInferenceError(
-                _error_message(response.status_code, response.text),
+                _error_message(response.status_code, response.text, [self.token]),
                 status_code=response.status_code,
             )
         return response.json()
@@ -105,10 +105,10 @@ class RemoteInference:
                 timeout=120.0,
             )
         except httpx.HTTPError as exc:
-            raise TunnelError(f"remote cache prune is unreachable: {exc}") from exc
+            raise TunnelError(f"remote cache prune is unreachable: {redact_secret(str(exc), [self.token])}") from exc
         if response.status_code != 200:
             raise RemoteInferenceError(
-                _error_message(response.status_code, response.text),
+                _error_message(response.status_code, response.text, [self.token]),
                 status_code=response.status_code,
             )
         return response.json()
@@ -139,7 +139,7 @@ class RemoteInference:
                 if response.status_code != 200:
                     raw = (await response.aread()).decode("utf-8", errors="replace")
                     raise RemoteInferenceError(
-                        _error_message(response.status_code, raw),
+                        _error_message(response.status_code, raw, [self.token]),
                         status_code=response.status_code,
                     )
                 async for item in iter_sse(response):
@@ -147,11 +147,11 @@ class RemoteInference:
                         message = item["error"]
                         if isinstance(message, dict):
                             message = message.get("message", "remote generation failed")
-                        raise RemoteInferenceError(str(message)[:500])
+                        raise RemoteInferenceError(redact_secret(str(message)[:500], [self.token]))
                     yield item
         except httpx.HTTPError as exc:
             raise TunnelError(
-                f"streaming connection to the remote runtime failed: {exc}"
+                f"streaming connection to the remote runtime failed: {redact_secret(str(exc), [self.token])}"
             ) from exc
 
     async def complete_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -166,11 +166,11 @@ class RemoteInference:
             )
         except httpx.HTTPError as exc:
             raise TunnelError(
-                f"request to the remote runtime failed: {exc}"
+                f"request to the remote runtime failed: {redact_secret(str(exc), [self.token])}"
             ) from exc
         if response.status_code != 200:
             raise RemoteInferenceError(
-                _error_message(response.status_code, response.text),
+                _error_message(response.status_code, response.text, [self.token]),
                 status_code=response.status_code,
             )
         return response.json()
@@ -180,7 +180,7 @@ class RemoteInference:
             await self._client.aclose()
 
 
-def _error_message(status: int, raw: str) -> str:
+def _error_message(status: int, raw: str, secrets: object = ()) -> str:
     detail = raw.strip()[:500]
     try:
         data = json.loads(raw)
@@ -188,4 +188,4 @@ def _error_message(status: int, raw: str) -> str:
             detail = str(data.get("detail") or data.get("error") or detail)[:500]
     except ValueError:
         pass
-    return f"remote inference returned HTTP {status}: {detail}"
+    return f"remote inference returned HTTP {status}: {redact_secret(detail, secrets)}"

@@ -446,10 +446,25 @@ def _int_env_or_none(name: str) -> int | None:
 
 
 def redact(text: str) -> str:
-    text = re.sub(r"(?i)(bearer\s+)\S+", r"\1<redacted>", text)
-    text = re.sub(r"(?i)(token|api[-_]?key|authorization|password)=([^&\s]+)", r"\1=<redacted>", text)
-    text = re.sub(r"(?i)(token|api[-_]?key|password)\"?\s*[:=]\s*\"[^\"]*\"", r'\1="<redacted>"', text)
-    return text.strip()
+    result = str(text or "")
+    if len(TOKEN) >= 8:
+        result = result.replace(TOKEN, "<redacted>")
+    result = re.sub(r"(?i)(bearer\s+)\S+", r"\1<redacted>", result)
+    result = re.sub(
+        r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s\"',}]+", r"\1<redacted>", result
+    )
+    result = re.sub(
+        r"(?i)\b((?:token|api[-_]?key|apikey|password|passwd|secret|code|state|inference[-_]?token|freehost_(?:inference_token|api_key))\b\s*[\"']?\s*[:=]\s*[\"']?)[^\s\"',}&]+",
+        r"\1<redacted>",
+        result,
+    )
+    result = re.sub(
+        r"(?i)(\"(?:token|api[-_]?key|apikey|password|secret|inference_token)\"\s*:\s*\")[^\"]*\"",
+        r'\1<redacted>"',
+        result,
+    )
+    result = re.sub(r"\bhf_[A-Za-z0-9]{8,}\b|\bsk-[A-Za-z0-9_-]{8,}\b|\bgh[op]_[A-Za-z0-9]{8,}\b", "<redacted>", result)
+    return result.strip()
 
 
 def cache_root() -> Path:
@@ -874,14 +889,41 @@ def validate_quantization(
         )
 
 
+def _total_ram_bytes() -> int | None:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        import ctypes
+
+        class MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return int(status.ullTotalPhys) or None
+    except (AttributeError, OSError, ValueError):
+        pass
+    return None
+
+
 def check_resource_env(torch: Any, device: str) -> None:
     problems: list[str] = []
     min_ram = _int_env_or_none("FREEHOST_MIN_RAM_BYTES")
     if min_ram is not None:
-        try:
-            total_ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (AttributeError, OSError, ValueError):
-            total_ram = None
+        total_ram = _total_ram_bytes()
         if total_ram is None:
             problems.append("RAM: total RAM could not be measured")
         elif total_ram < min_ram:

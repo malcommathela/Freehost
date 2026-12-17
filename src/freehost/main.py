@@ -36,28 +36,6 @@ API_KEY_FILE_TEMPLATE = "{file:freehost-api-key}"
 OPENCODE_SCHEMA = "https://opencode.ai/config.json"
 WINDOWS_SYSTEM_PROFILES = {"public", "default", "default user", "all users"}
 
-_STATUS_SCRIPT = r"""
-import subprocess
-
-print("FREEHOST_HW_BEGIN")
-try:
-    result = subprocess.run(
-        [
-            "nvidia-smi",
-            "--query-gpu=name,memory.total,memory.used",
-            "--format=csv,noheader,nounits",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    print(result.stdout.strip() or "NO_GPU")
-except Exception:
-    print("NO_GPU")
-print("FREEHOST_HW_END")
-"""
-
-
 def ensure_loopback(host: str) -> None:
     if host not in LOOPBACK_HOSTS:
         raise SystemExit(
@@ -81,6 +59,10 @@ def read_api_key_file() -> str:
 def ensure_api_key() -> str:
     existing = read_api_key_file()
     if len(existing) >= 16:
+        try:
+            os.chmod(api_key_path(), 0o600)
+        except OSError:
+            pass
         return existing
     path = api_key_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,10 +101,21 @@ def merge_json(path: Path, mutate) -> bool:
     if json.dumps(data, sort_keys=True) == before:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
+    created = not path.exists()
     if path.exists():
         backup = path.parent / (path.name + ".freehost.bak")
         backup.write_bytes(path.read_bytes())
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(data, indent=2) + "\n"
+    if created:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(descriptor, payload.encode("utf-8"))
+        finally:
+            os.close(descriptor)
+    else:
+        path.write_text(payload, encoding="utf-8")
+    if path.name == "settings.json":
+        make_key_file_private(path)
     return True
 
 
@@ -672,11 +665,33 @@ def probe_freehost(settings: Settings) -> tuple[str, dict]:
     return "starting", payload
 
 
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0 or os.name == "nt":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 class StartupLock:
     def __init__(self, path: Path, *, stale_seconds: float = STARTUP_LOCK_STALE_SECONDS):
         self.path = path
         self.stale_seconds = stale_seconds
         self.acquired = False
+        self._token = secrets.token_hex(16)
+
+    def _owner_pid(self) -> int | None:
+        try:
+            first = (self.path / "owner").read_text(encoding="utf-8").splitlines()[0]
+            return int(first.strip())
+        except (OSError, ValueError, IndexError):
+            return None
 
     def acquire(self, timeout: float) -> bool:
         deadline = time.monotonic() + max(timeout, 0.0)
@@ -684,15 +699,19 @@ class StartupLock:
         while True:
             try:
                 self.path.mkdir()
-                (self.path / "owner").write_text(str(os.getpid()), encoding="utf-8")
+                (self.path / "owner").write_text(
+                    f"{os.getpid()}\n{self._token}\n", encoding="utf-8"
+                )
                 self.acquired = True
                 return True
             except FileExistsError:
+                owner_pid = self._owner_pid()
+                owner_dead = owner_pid is not None and not _pid_alive(owner_pid)
                 try:
                     age = time.time() - self.path.stat().st_mtime
                 except OSError:
                     age = 0.0
-                if age > self.stale_seconds:
+                if owner_dead or age > self.stale_seconds:
                     shutil.rmtree(self.path, ignore_errors=True)
                     continue
                 if time.monotonic() >= deadline:
@@ -702,9 +721,16 @@ class StartupLock:
                 return False
 
     def release(self) -> None:
-        if self.acquired:
-            shutil.rmtree(self.path, ignore_errors=True)
-            self.acquired = False
+        if not self.acquired:
+            return
+        self.acquired = False
+        try:
+            lines = (self.path / "owner").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        if len(lines) >= 2 and lines[1].strip() != self._token:
+            return
+        shutil.rmtree(self.path, ignore_errors=True)
 
 
 def launch_freehost(settings: Settings, config_dir: Path):
@@ -867,6 +893,158 @@ def run_ensure_ready(settings: Settings, timeout: float, *, probe=None, launch=N
     return 1
 
 
+def _redact_value(value, secrets):
+    from .errors import redact_secret
+
+    if isinstance(value, str):
+        return redact_secret(value, secrets)
+    if isinstance(value, dict):
+        return {key: _redact_value(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(item, secrets) for item in value]
+    return value
+
+
+def collect_status(settings: Settings, *, probe=None) -> dict:
+    from .errors import classify_error, redact_secret
+
+    probe = probe or probe_freehost
+    state, payload = probe(settings)
+    if not isinstance(payload, dict):
+        payload = {}
+    reachable = state != "absent"
+    is_freehost = reachable and _is_freehost_health(settings, payload) if reachable else False
+    health = payload if is_freehost else {}
+    remote = health.get("remote") if isinstance(health.get("remote"), dict) else None
+    hardware = health.get("hardware") if isinstance(health.get("hardware"), dict) else None
+    if hardware is None and remote is not None:
+        hardware = {
+            key: remote[key]
+            for key in ("gpu", "vram_total_mb", "vram_used_mb")
+            if key in remote
+        } or None
+    precision = health.get("precision") or requirements_for(settings).precision
+    status = health.get("status") or ("not_running" if state == "absent" else state)
+    phase = health.get("phase")
+    if not phase:
+        phase = {
+            "ready": "ready",
+            "starting": "starting",
+            "error": "failed",
+            "degraded": "degraded",
+            "absent": "not_running",
+            "wrong": "unknown",
+            "auth": "unknown",
+        }.get(str(status), str(status))
+    if health.get("recovering"):
+        phase = "recovering"
+    cache = None
+    if remote is not None and ("cache_bytes" in remote or "disk_free_bytes" in remote):
+        cache = {
+            "cache_bytes": remote.get("cache_bytes"),
+            "disk_free_bytes": remote.get("disk_free_bytes"),
+        }
+    error = health.get("error")
+    recovery_error = health.get("recovery_error")
+    category = health.get("error_category")
+    if not category and (error or recovery_error):
+        category = classify_error(error or recovery_error).value
+    result = {
+        "status": status,
+        "phase": phase,
+        "local_api": {
+            "reachable": bool(is_freehost),
+            "responding": bool(reachable),
+            "state": state,
+            "url": f"http://{'127.0.0.1' if settings.host == 'localhost' else settings.host}:{settings.port}",
+            "ready": health.get("ready") is True,
+        },
+        "runtime": health.get("runtime") or settings.runtime,
+        "session": health.get("session") or settings.colab_session,
+        "model": {
+            "model_id": settings.model_id,
+            "hf_model": settings.model,
+            "precision": precision,
+        },
+        "hardware": hardware,
+        "remote": remote,
+        "tunnel_alive": health.get("tunnel_alive"),
+        "cache": cache,
+        "recovery": {
+            "recovering": bool(health.get("recovering")),
+            "error": redact_secret(str(recovery_error)) if recovery_error else None,
+            "error_category": category,
+            "attempts_used": health.get("recovery_attempts_used"),
+            "startup_attempts": health.get("startup_attempts"),
+        },
+        "error": redact_secret(str(error)) if error else None,
+        "started_at": health.get("started_at"),
+        "updated_at": health.get("updated_at"),
+        "elapsed_seconds": health.get("elapsed_seconds"),
+        "phase_elapsed_seconds": health.get("phase_elapsed_seconds"),
+    }
+    return _redact_value(result, [resolved_api_key(settings)])
+
+
+def _status_human(data: dict) -> str:
+    lines = [f"FreeHost status: {data['status']} (phase: {data['phase']})"]
+    local = data["local_api"]
+    if local["responding"] and local["reachable"]:
+        lines.append(f"Local API: reachable at {local['url']} (state: {local['state']})")
+    elif local["responding"]:
+        lines.append(f"Local API: something that is not FreeHost is responding at {local['url']}")
+    else:
+        lines.append(f"Local API: not running at {local['url']}")
+    model = data["model"]
+    lines.append(f"Model: {model['model_id']} ({model['hf_model']}, precision {model['precision']})")
+    lines.append(f"Runtime: {data['runtime']} (session: {data['session']})")
+    hardware = data.get("hardware") or {}
+    if hardware:
+        parts = []
+        if hardware.get("gpu"):
+            parts.append(f"GPU {hardware['gpu']}")
+        if hardware.get("vram_total_mb") is not None:
+            parts.append(f"VRAM {hardware.get('vram_used_mb')} of {hardware.get('vram_total_mb')} MiB used")
+        if hardware.get("ram_bytes") is not None:
+            parts.append(f"RAM {human_bytes(hardware['ram_bytes'])}")
+        if hardware.get("disk_free_bytes") is not None:
+            parts.append(f"disk free {human_bytes(hardware['disk_free_bytes'])}")
+        if parts:
+            lines.append("Hardware: " + ", ".join(parts))
+    tunnel = data.get("tunnel_alive")
+    lines.append(f"Tunnel: {'alive' if tunnel else 'not alive' if tunnel is False else 'unknown'}")
+    remote = data.get("remote") or {}
+    agent = remote.get("status") if isinstance(remote, dict) else None
+    lines.append(f"Remote agent: {agent or 'unknown'}")
+    cache = data.get("cache") or {}
+    if cache:
+        lines.append(
+            f"Cache: {human_bytes(cache.get('cache_bytes'))} used, "
+            f"{human_bytes(cache.get('disk_free_bytes'))} disk free"
+        )
+    recovery = data["recovery"]
+    if recovery.get("recovering"):
+        lines.append("Recovery: in progress")
+    elif recovery.get("error"):
+        lines.append(f"Recovery: {recovery['error']}")
+    if data.get("error"):
+        lines.append(f"Error: {data['error']}")
+    if recovery.get("error_category"):
+        lines.append(f"Error category: {recovery['error_category']}")
+    if data.get("elapsed_seconds") is not None:
+        lines.append(f"Elapsed: {data['elapsed_seconds']}s (phase {data.get('phase_elapsed_seconds')}s)")
+    return "\n".join(lines)
+
+
+def run_status(settings: Settings, *, json_output: bool = False, probe=None) -> int:
+    data = collect_status(settings, probe=probe)
+    if json_output:
+        print(json.dumps(data, indent=2))
+    else:
+        print(_status_human(data))
+    return 0 if data["local_api"]["reachable"] else 1
+
+
 def run_cache(settings: Settings, action: str) -> int:
     if action == "prune":
         body = (
@@ -926,7 +1104,12 @@ def run() -> None:
     serve.add_argument("--host", default=None)
     serve.add_argument("--port", type=int, default=None)
     subcommands.add_parser("down", aliases=["stop"], help="stop the managed Colab session")
-    subcommands.add_parser("status", help="show Colab session status")
+    status_parser = subcommands.add_parser(
+        "status", help="show local API and remote runtime status"
+    )
+    status_parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    status_parser.add_argument("--host", default=None)
+    status_parser.add_argument("--port", type=int, default=None)
     subcommands.add_parser("models", help="list supported models")
     cache_parser = subcommands.add_parser("cache", help="inspect or prune the remote model cache")
     cache_sub = cache_parser.add_subparsers(dest="cache_action", required=True)
@@ -1025,14 +1208,14 @@ def run() -> None:
         return
 
     if args.command == "status":
-        cli = ColabCLI(settings.colab_bin)
-        session = cli.session(settings.colab_session)
-        if session is None:
-            print(f"No Colab session '{settings.colab_session}'.")
-            return
-        result = cli.exec_python(settings.colab_session, _STATUS_SCRIPT)
-        print(result.stdout.strip())
-        return
+        if args.host is not None or args.port is not None:
+            settings = replace(
+                settings,
+                host=args.host or settings.host,
+                port=args.port or settings.port,
+            )
+        ensure_loopback(settings.host)
+        raise SystemExit(run_status(settings, json_output=args.json))
 
     if args.command == "ensure-ready":
         if args.host is not None or args.port is not None or args.model_id is not None:

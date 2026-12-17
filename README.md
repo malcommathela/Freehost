@@ -95,13 +95,15 @@ What to expect, per Google's documentation:
   Guaranteed resources without Colab-enforced limitations are only offered via
   GCP Marketplace / Colab Enterprise or your own compute (see the FAQ).
 
-When a runtime disappears, expect the in-flight request to fail (a `503`/connection
-error from the local API rather than a completed answer), the tunnel to drop, and
+When a runtime disappears, expect the in-flight request to fail with an
+interrupted-generation `502` rather than a completed answer (see
+[Runtime states and recovery](#runtime-states-and-recovery)), the tunnel to drop, and
 the model weights cached on that VM to be gone — a fresh runtime re-downloads them.
-Your local FreeHost config, API key, and harness files are unaffected. Restart
-with `freehost start` (or let the prompt-triggered `ensure-ready` hook run) to
-provision a new session; the original prompt is not silently replayed into a
-completed answer.
+Your local FreeHost config, API key, and harness files are unaffected. FreeHost
+first attempts bounded in-process recovery (tunnel restart, agent relaunch,
+session reprovision); if that is exhausted, restart with `freehost start` (or let
+the prompt-triggered `ensure-ready` hook run) to provision a new session. The
+original prompt is not silently replayed into a completed answer.
 
 ## Install
 
@@ -172,8 +174,44 @@ curl -N http://127.0.0.1:8787/v1/chat/completions \
        "stream":true}'
 ```
 
-`freehost status` prints the live Colab session hardware. `freehost down` stops the
-managed session.
+`freehost status` reports the local API, lifecycle phase, model/precision, remote
+hardware (GPU/VRAM/RAM/disk when known), tunnel and remote-agent health, cache
+usage, recovery state, and a safe error category; `--json` prints the same data
+machine-readably. `freehost down` stops the managed session.
+
+### Runtime states and recovery
+
+The local API stays responsive (`/health` included) while the Colab runtime is
+provisioning or recovering. Internally the runtime moves through explicit phases:
+`starting → provisioning → launching_agent → tunneling → resolving →
+downloading → loading → ready`, with `recovering`, `degraded`, `failed`, and
+`stopped` for failure paths. `freehost status` (or `/health`) shows the current
+phase, elapsed times, and the last safe failure category — one of `tunnel`,
+`agent`, `runtime_lost`, `model_load`, `gpu_oom`, `gpu_unavailable`, `auth`,
+`quota`, `timeout`, `transient`, or `permanent`. Fields the runtime cannot verify
+(for example RAM before the first hardware probe) are reported as unknown rather
+than guessed.
+
+If the remote health check fails mid-session (tunnel drop, remote-agent death,
+Colab runtime loss, GPU disappearance), concurrent requests share **one** bounded
+recovery operation — never duplicate sessions, tunnels, or agents:
+
+1. Restart the SSH tunnel and wait for the remote agent.
+2. Relaunch the remote agent, then restart the tunnel.
+3. Reprovision the Colab session from scratch.
+
+The attempt budget and backoff are bounded (`FREEHOST_RECOVERY_ATTEMPTS`,
+default `3`; `FREEHOST_RECOVERY_BACKOFF_SECONDS`, default `1.0`, doubling up to
+8 s). Permanent failures (authentication, quota, GPU unavailable/OOM, model-load
+errors) are not retried indefinitely; recovery stops and reports the category.
+Cancelling one client request never cancels the shared startup/recovery for
+others.
+
+A generation interrupted by runtime loss is **not** silently replayed or
+duplicated, and partial output is never presented as a completed answer: both
+APIs return an actionable interrupted error (`502`, or an SSE `error` event
+mid-stream) telling the harness/user to retry the request. The original prompt
+is not resent automatically.
 
 ### Automatic prompt-triggered startup
 
@@ -530,6 +568,8 @@ not a protocol failure. Use 3B or larger for real tool loops.
 | `FREEHOST_MODEL_REVISION` | profile revision | Immutable Hugging Face commit SHA to resolve and download |
 | `FREEHOST_ALLOW_RESOURCE_OVERRIDE` | `0` | Set to `1` to bypass local RAM/VRAM shortfalls and to allow custom models (unknown requirements) to start; the remote download disk/reserve gate and cache budget cap always apply |
 | `FREEHOST_ENSURE_READY_TIMEOUT` | `900` | Seconds `freehost ensure-ready` (and harness startup hooks) wait for a cold start |
+| `FREEHOST_RECOVERY_ATTEMPTS` | `3` | Bounded recovery attempts after remote loss: tunnel restart, agent relaunch, session reprovision (`0` disables recovery attempts) |
+| `FREEHOST_RECOVERY_BACKOFF_SECONDS` | `1.0` | Initial delay between recovery attempts, doubling up to 8 s |
 | `FREEHOST_WSL_DISTRO` | auto-discovered | WSL distribution the OpenCode Windows plugin uses to run `freehost ensure-ready` |
 | `FREEHOST_BIN` | `freehost` | FreeHost CLI the OpenCode plugin invokes (inside WSL on Windows) |
 
@@ -687,9 +727,10 @@ Manual smoke test against a real GPU:
   runs diagnostics through the Jupyter kernel, not a second SSH session. If a
   previous SSH client died, `colab ssh --force` clears the stale session.
 - **Colab sessions expire — and free SSH-backed runtimes may be terminated
-  without warning.** See [Colab restrictions and runtime availability](#colab-restrictions-and-runtime-availability).
-  Recovery currently means restarting FreeHost; the tunnel is restarted
-  automatically, but a stopped VM needs reprovisioning.
+  without warning.** See [Colab restrictions and runtime availability](#colab-restrictions-and-runtime-availability)
+  and [Runtime states and recovery](#runtime-states-and-recovery). FreeHost
+  attempts bounded in-process recovery first; a VM that cannot be reprovisioned
+  within the attempt budget still needs a restart (`freehost start`).
 - **The HF cache has no hard quota of its own.** FreeHost enforces the budget
   before download using resolved artifact metadata and prunes inactive
   FreeHost-owned model dirs oldest-first; a model larger than
@@ -708,9 +749,21 @@ Manual smoke test against a real GPU:
   unauthenticated local API must never be reachable from the network. Put an
   authenticated proxy in front of it if you need remote access.
 - Keep control-plane OAuth separate from the inference bearer token.
-- Do not log prompts, completions, or credentials.
+- Do not log prompts, completions, or credentials. FreeHost redacts bearer
+  tokens, API keys, Hugging Face tokens, and credential assignments from
+  errors, diagnostics, remote log tails, and `freehost status` output.
 - No public tunnel. The remote agent listens on loopback and requires a bearer
   token.
+- The prompt-triggered startup lock records an ownership token: a stale holder
+  cannot delete a successor's lock, and on POSIX a lock whose owner PID is dead
+  is reclaimable immediately.
+- Residual risks: the SSH tunnel disables host-key checking because Colab's
+  embedded sshd is ephemeral and has no stable host key to pin — the loopback
+  forward is still authenticated by the Colab control plane and the inference
+  bearer token, but a local process that can race the forwarded port is trusted.
+  On headless WSL the Colab OAuth token may sit in a plaintext keyring file;
+  protect it like any credential. FreeHost adds no telemetry and no public
+  exposure; anything binding beyond loopback is out of scope by design.
 
 ## Roadmap
 
@@ -721,7 +774,10 @@ Manual smoke test against a real GPU:
 5. ~~End-to-end streaming.~~ Done for text; see measurements above.
 6. Local runtime behind the same `Runtime` interface — future.
 7. Multimodal translation and true incremental tool deltas — future.
-8. Better recovery from expired Colab sessions — future.
+8. ~~Better recovery from expired Colab sessions.~~ Done in Reliability 2.0:
+   explicit lifecycle phases, failure categories, one shared bounded recovery
+   (tunnel restart → agent relaunch → reprovision), and `freehost status`
+   diagnostics. See [Runtime states and recovery](#runtime-states-and-recovery).
 
 ## Contributing
 

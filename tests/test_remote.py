@@ -95,6 +95,33 @@ def test_remote_error_is_mapped_without_echoing_token():
     assert "secret-token" not in str(raised.value)
 
 
+def test_remote_error_detail_redacts_token_and_hf_token():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            500,
+            json={"detail": "boom secret-token-value hf_AbCdEfGh12345678"},
+        )
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://test"
+        ) as client:
+            remote = RemoteInference(
+                base_url="http://test",
+                token="secret-token-value",
+                model="remote/model",
+                model_id="public-model",
+                client=client,
+            )
+            return await remote.complete_chat({"messages": []})
+
+    with pytest.raises(Exception) as raised:
+        run(scenario())
+    assert "secret-token-value" not in str(raised.value)
+    assert "hf_AbCdEfGh12345678" not in str(raised.value)
+    assert "<redacted>" in str(raised.value)
+
+
 class RecordingStream(httpx.AsyncByteStream):
     def __init__(self):
         self.closed = False

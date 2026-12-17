@@ -915,3 +915,110 @@ def test_ensure_ready_command_launches_real_mock_server(tmp_path, monkeypatch):
                 if sock.connect_ex(("127.0.0.1", port)) != 0:
                     break
             _time.sleep(0.2)
+
+
+def status_settings(**overrides):
+    return Settings(runtime="colab", api_key="supersecretvalue123", **overrides)
+
+
+def test_status_not_running_without_colab(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    rc = main.run_status(status_settings(), probe=lambda s: ("absent", {}))
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "not running" in out
+    assert "qwen2.5-3b-instruct" in out
+    assert "supersecretvalue123" not in out
+
+
+def test_status_json_ready_redacts_secrets(tmp_path, monkeypatch, capsys):
+    import json as _json
+
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    payload = {
+        "status": "ready",
+        "phase": "ready",
+        "ready": True,
+        "runtime": "colab",
+        "model": "qwen2.5-3b-instruct",
+        "precision": "fp16",
+        "session": "freehost",
+        "error": "failed with supersecretvalue123 inside",
+        "error_category": "tunnel",
+        "recovery_error": None,
+        "recovering": False,
+        "tunnel_alive": True,
+        "hardware": {"gpu": "Tesla T4", "vram_total_mb": 15360, "vram_used_mb": 100, "ram_bytes": 12 * 1024**3, "disk_free_bytes": 50 * 1024**3},
+        "remote": {"status": "ready", "phase": "ready", "cache_bytes": 123, "disk_free_bytes": 456},
+        "elapsed_seconds": 42.5,
+        "phase_elapsed_seconds": 1.5,
+    }
+    rc = main.run_status(status_settings(), json_output=True, probe=lambda s: ("ready", payload))
+    out = capsys.readouterr().out
+    data = _json.loads(out)
+    assert rc == 0
+    assert data["status"] == "ready"
+    assert data["phase"] == "ready"
+    assert data["local_api"]["reachable"] is True
+    assert data["model"]["precision"] == "fp16"
+    assert data["hardware"]["gpu"] == "Tesla T4"
+    assert data["cache"] == {"cache_bytes": 123, "disk_free_bytes": 456}
+    assert "supersecretvalue123" not in out
+    assert "<redacted>" in data["error"]
+
+
+def test_startup_lock_release_does_not_delete_successor_lock(tmp_path):
+    lock_dir = tmp_path / main.STARTUP_LOCK_NAME
+    lock = main.StartupLock(lock_dir, stale_seconds=60)
+    assert lock.acquire(1.0)
+    (lock_dir / "owner").write_text("424242\nsuccessor-token\n", encoding="utf-8")
+    lock.release()
+    assert lock_dir.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="pid liveness check is POSIX-only")
+def test_startup_lock_breaks_dead_owner_lock(tmp_path):
+    lock_dir = tmp_path / main.STARTUP_LOCK_NAME
+    lock_dir.mkdir()
+    (lock_dir / "owner").write_text("999999999\ndead-token\n", encoding="utf-8")
+    lock = main.StartupLock(lock_dir, stale_seconds=3600)
+    assert lock.acquire(1.0)
+    lock.release()
+    assert not lock_dir.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_ensure_api_key_tightens_existing_file_permissions(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "api-key"
+    path.write_text("existing-key-value-123456", encoding="utf-8")
+    os.chmod(path, 0o644)
+    assert main.ensure_api_key() == "existing-key-value-123456"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_status_states_starting_recovering_degraded_failed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    settings = status_settings()
+    cases = [
+        ("starting", {"status": "starting", "phase": "downloading", "ready": False, "runtime": "colab", "model": settings.model_id}, "downloading"),
+        ("starting", {"status": "ready", "phase": "ready", "ready": False, "runtime": "colab", "model": settings.model_id, "recovering": True}, "recovering"),
+        ("starting", {"status": "degraded", "phase": "degraded", "ready": False, "runtime": "colab", "model": settings.model_id, "recovery_error": "tunnel lost"}, "degraded"),
+        ("error", {"status": "error", "phase": "failed", "ready": False, "runtime": "colab", "model": settings.model_id, "error": "quota exhausted"}, "failed"),
+    ]
+    for state, payload, phase in cases:
+        data = main.collect_status(settings, probe=lambda s, p=payload, st=state: (st, p))
+        assert data["phase"] == phase
+        human = main._status_human(data)
+        assert phase in human
+
+
+def test_status_wrong_service_does_not_echo_foreign_payload(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    foreign = {"hello": "world", "leak": "supersecretvalue123"}
+    rc = main.run_status(status_settings(), probe=lambda s: ("wrong", foreign))
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "not FreeHost" in out
+    assert "world" not in out
+    assert "supersecretvalue123" not in out
