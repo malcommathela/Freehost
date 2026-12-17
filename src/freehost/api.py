@@ -23,6 +23,7 @@ from .errors import (
     RuntimeUnavailable,
     TunnelError,
     UnsupportedContent,
+    redact_secret,
 )
 from .orchestrator import RuntimeManager
 from .runtime import MockRuntime, Runtime
@@ -277,15 +278,16 @@ def sse_data(payload: dict[str, Any]) -> str:
 
 
 def _http_error(exc: FreeHostError) -> HTTPException:
+    detail = redact_secret(str(exc))
     if isinstance(exc, (UnsupportedContent, InvalidRequest)):
-        return HTTPException(status_code=400, detail=str(exc))
+        return HTTPException(status_code=400, detail=detail)
     if isinstance(exc, RemoteInferenceError) and exc.status_code in (400, 404, 422):
-        return HTTPException(status_code=exc.status_code, detail=str(exc))
+        return HTTPException(status_code=exc.status_code, detail=detail)
     if isinstance(exc, (RuntimeUnavailable, ColabAuthRequired, ColabNotInstalled, ColabQuotaExceeded)):
-        return HTTPException(status_code=503, detail=str(exc))
+        return HTTPException(status_code=503, detail=detail)
     if isinstance(exc, TunnelError):
-        return HTTPException(status_code=502, detail=str(exc))
-    return HTTPException(status_code=502, detail=str(exc))
+        return HTTPException(status_code=502, detail=detail)
+    return HTTPException(status_code=502, detail=detail)
 
 
 def create_app(

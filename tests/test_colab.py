@@ -164,6 +164,14 @@ def test_redact_hides_tokens_and_authorization():
     assert "abc123" not in cleaned
     assert "secret" not in cleaned
     assert "<redacted>" in cleaned
+    extra = (
+        "FREEHOST_INFERENCE_TOKEN=supersecretvalue hf_AbCdEfGh12345678 "
+        '"api_key": "hunter2secret" state=oauthstatevalue'
+    )
+    cleaned_extra = redact(extra)
+    for leaked in ("supersecretvalue", "hf_AbCdEfGh12345678", "hunter2secret", "oauthstatevalue"):
+        assert leaked not in cleaned_extra
+    assert "<redacted>" in cleaned_extra
 
 
 def runner_script() -> str:

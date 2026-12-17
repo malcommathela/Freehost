@@ -59,6 +59,10 @@ def read_api_key_file() -> str:
 def ensure_api_key() -> str:
     existing = read_api_key_file()
     if len(existing) >= 16:
+        try:
+            os.chmod(api_key_path(), 0o600)
+        except OSError:
+            pass
         return existing
     path = api_key_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,10 +101,21 @@ def merge_json(path: Path, mutate) -> bool:
     if json.dumps(data, sort_keys=True) == before:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
+    created = not path.exists()
     if path.exists():
         backup = path.parent / (path.name + ".freehost.bak")
         backup.write_bytes(path.read_bytes())
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(data, indent=2) + "\n"
+    if created:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(descriptor, payload.encode("utf-8"))
+        finally:
+            os.close(descriptor)
+    else:
+        path.write_text(payload, encoding="utf-8")
+    if path.name == "settings.json":
+        make_key_file_private(path)
     return True
 
 
@@ -650,11 +665,33 @@ def probe_freehost(settings: Settings) -> tuple[str, dict]:
     return "starting", payload
 
 
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0 or os.name == "nt":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 class StartupLock:
     def __init__(self, path: Path, *, stale_seconds: float = STARTUP_LOCK_STALE_SECONDS):
         self.path = path
         self.stale_seconds = stale_seconds
         self.acquired = False
+        self._token = secrets.token_hex(16)
+
+    def _owner_pid(self) -> int | None:
+        try:
+            first = (self.path / "owner").read_text(encoding="utf-8").splitlines()[0]
+            return int(first.strip())
+        except (OSError, ValueError, IndexError):
+            return None
 
     def acquire(self, timeout: float) -> bool:
         deadline = time.monotonic() + max(timeout, 0.0)
@@ -662,15 +699,19 @@ class StartupLock:
         while True:
             try:
                 self.path.mkdir()
-                (self.path / "owner").write_text(str(os.getpid()), encoding="utf-8")
+                (self.path / "owner").write_text(
+                    f"{os.getpid()}\n{self._token}\n", encoding="utf-8"
+                )
                 self.acquired = True
                 return True
             except FileExistsError:
+                owner_pid = self._owner_pid()
+                owner_dead = owner_pid is not None and not _pid_alive(owner_pid)
                 try:
                     age = time.time() - self.path.stat().st_mtime
                 except OSError:
                     age = 0.0
-                if age > self.stale_seconds:
+                if owner_dead or age > self.stale_seconds:
                     shutil.rmtree(self.path, ignore_errors=True)
                     continue
                 if time.monotonic() >= deadline:
@@ -680,9 +721,16 @@ class StartupLock:
                 return False
 
     def release(self) -> None:
-        if self.acquired:
-            shutil.rmtree(self.path, ignore_errors=True)
-            self.acquired = False
+        if not self.acquired:
+            return
+        self.acquired = False
+        try:
+            lines = (self.path / "owner").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        if len(lines) >= 2 and lines[1].strip() != self._token:
+            return
+        shutil.rmtree(self.path, ignore_errors=True)
 
 
 def launch_freehost(settings: Settings, config_dir: Path):

@@ -415,7 +415,8 @@ class ColabOrchestrator:
                 last = str(status or "unknown")
             await asyncio.sleep(2.0)
         raise RuntimeUnavailable(
-            f"remote inference did not become ready within {timeout:.0f}s ({last})"
+            "remote inference did not become ready within "
+            f"{timeout:.0f}s ({redact_secret(str(last), [self._token])})"
         )
 
     def _diagnose(self, session: str) -> None:
@@ -427,11 +428,15 @@ class ColabOrchestrator:
         try:
             result = self.colab.exec_python(session, code, timeout=60.0)
         except FreeHostError as exc:
-            self.log.warning("remote diagnostics unavailable: %s", exc)
+            self.log.warning(
+                "remote diagnostics unavailable: %s", redact_secret(str(exc), [self._token])
+            )
             return
         output = (result.stdout or "").strip()
         if output:
-            self.log.warning("remote agent log tail:\n%s", output[-2000:])
+            self.log.warning(
+                "remote agent log tail:\n%s", redact_secret(output[-2000:], [self._token])
+            )
 
     def _force_phase(self, phase: Phase) -> None:
         self.phase = phase

@@ -269,6 +269,10 @@ class ColabCLI:
     ) -> CommandResult:
         descriptor, path = tempfile.mkstemp(prefix="freehost-exec-", suffix=".py")
         try:
+            try:
+                os.fchmod(descriptor, 0o600)
+            except (AttributeError, OSError):
+                pass
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(code)
             result = self._run(

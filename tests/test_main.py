@@ -967,6 +967,36 @@ def test_status_json_ready_redacts_secrets(tmp_path, monkeypatch, capsys):
     assert "<redacted>" in data["error"]
 
 
+def test_startup_lock_release_does_not_delete_successor_lock(tmp_path):
+    lock_dir = tmp_path / main.STARTUP_LOCK_NAME
+    lock = main.StartupLock(lock_dir, stale_seconds=60)
+    assert lock.acquire(1.0)
+    (lock_dir / "owner").write_text("424242\nsuccessor-token\n", encoding="utf-8")
+    lock.release()
+    assert lock_dir.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="pid liveness check is POSIX-only")
+def test_startup_lock_breaks_dead_owner_lock(tmp_path):
+    lock_dir = tmp_path / main.STARTUP_LOCK_NAME
+    lock_dir.mkdir()
+    (lock_dir / "owner").write_text("999999999\ndead-token\n", encoding="utf-8")
+    lock = main.StartupLock(lock_dir, stale_seconds=3600)
+    assert lock.acquire(1.0)
+    lock.release()
+    assert not lock_dir.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_ensure_api_key_tightens_existing_file_permissions(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
+    path = tmp_path / "api-key"
+    path.write_text("existing-key-value-123456", encoding="utf-8")
+    os.chmod(path, 0o644)
+    assert main.ensure_api_key() == "existing-key-value-123456"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 def test_status_states_starting_recovering_degraded_failed(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
     settings = status_settings()
