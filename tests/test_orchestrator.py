@@ -619,7 +619,7 @@ def test_phase_machine_accepts_startup_path_and_rejects_skips():
     with pytest.raises(ValueError, match="invalid lifecycle transition"):
         orchestrator._set_phase(Phase.DOWNLOADING)
     orchestrator._set_phase(Phase.RECOVERING)
-    orchestrator._set_phase(Phase.READY)
+    orchestrator._enter_phase(Phase.READY)
     assert orchestrator.phase is Phase.READY
 
 
@@ -634,6 +634,243 @@ def test_failure_classification_distinguishes_categories():
     assert classify_error("session has no GPU; run freehost down") is FailureCategory.GPU_UNAVAILABLE
     assert classify_error("readiness probe timed out after 4s") is FailureCategory.TIMEOUT
     assert classify_error("connection refused by peer") is FailureCategory.TRANSIENT
+
+
+def _recovery_orchestrator(remote, tunnel, monkeypatch, **overrides):
+    from freehost.colab import Hardware, Session
+    from freehost.orchestrator import Deployment as _Deployment
+
+    settings = Settings(recovery_backoff_seconds=0, **overrides)
+    orchestrator = ColabOrchestrator(settings, colab=ReadyColab())
+    orchestrator.deployment = _Deployment(
+        session=Session(name="freehost", reused=True),
+        hardware=Hardware(None, None, None, None, None, None),
+        tunnel=tunnel,
+        remote=remote,
+    )
+    return orchestrator
+
+
+def test_cancelling_one_recovery_waiter_does_not_cancel_shared_recovery(monkeypatch):
+    from freehost.errors import TunnelError
+    from freehost.orchestrator import Phase
+
+    class FakeRemote:
+        async def health(self, timeout=10.0):
+            raise TunnelError("tunnel down")
+
+    class FakeTunnel:
+        starts = 0
+
+        def stop(self):
+            pass
+
+        def start(self):
+            type(self).starts += 1
+
+        def wait_for_port(self, timeout):
+            pass
+
+        def is_alive(self):
+            return True
+
+    release = asyncio.Event()
+    wait_calls = 0
+
+    async def fake_wait(remote, timeout):
+        nonlocal wait_calls
+        wait_calls += 1
+        await release.wait()
+        return {"status": "ready"}
+
+    orchestrator = _recovery_orchestrator(FakeRemote(), FakeTunnel(), monkeypatch)
+    orchestrator._wait_ready = fake_wait
+    orchestrator._enter_phase(Phase.READY)
+
+    async def scenario():
+        cancelled = asyncio.create_task(orchestrator.ensure_ready())
+        survivor = asyncio.create_task(orchestrator.ensure_ready())
+        await asyncio.sleep(0.05)
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        assert not survivor.done()
+        assert orchestrator.recovering
+        release.set()
+        result = await survivor
+        assert result is orchestrator.deployment
+
+    asyncio.run(scenario())
+    assert FakeTunnel.starts == 1
+    assert wait_calls == 1
+    assert not orchestrator.recovering
+
+
+def test_recovery_relaunches_agent_after_tunnel_restart_fails(monkeypatch):
+    from freehost.errors import TunnelError
+    from freehost.orchestrator import Phase
+
+    class FakeRemote:
+        async def health(self, timeout=10.0):
+            raise TunnelError("agent unreachable")
+
+    class FakeTunnel:
+        starts = 0
+        stops = 0
+
+        def stop(self):
+            type(self).stops += 1
+
+        def start(self):
+            type(self).starts += 1
+
+        def wait_for_port(self, timeout):
+            pass
+
+        def is_alive(self):
+            return True
+
+    calls = {"wait": 0, "launch": 0}
+
+    async def fake_wait(remote, timeout):
+        calls["wait"] += 1
+        if calls["wait"] == 1:
+            raise TunnelError("still unreachable after tunnel restart")
+        return {"status": "ready"}
+
+    orchestrator = _recovery_orchestrator(FakeRemote(), FakeTunnel(), monkeypatch, recovery_attempts=2)
+    orchestrator._wait_ready = fake_wait
+
+    def fake_launch(session):
+        calls["launch"] += 1
+
+    orchestrator._launch_agent = fake_launch
+    orchestrator._enter_phase(Phase.READY)
+
+    result = asyncio.run(orchestrator.ensure_ready())
+    assert result is orchestrator.deployment
+    assert calls == {"wait": 2, "launch": 1}
+    assert FakeTunnel.starts == 2
+    assert orchestrator.phase is Phase.READY
+    assert orchestrator.recovery_attempts_used == 2
+
+
+def test_recovery_exhaustion_is_bounded_and_reports_degraded(monkeypatch):
+    from freehost.errors import TunnelError
+    from freehost.orchestrator import Phase
+
+    class FakeRemote:
+        async def health(self, timeout=10.0):
+            raise TunnelError("agent unreachable")
+
+    class FakeTunnel:
+        starts = 0
+
+        def stop(self):
+            pass
+
+        def start(self):
+            type(self).starts += 1
+
+        def wait_for_port(self, timeout):
+            pass
+
+        def is_alive(self):
+            return True
+
+    async def always_fail(remote, timeout):
+        raise TunnelError("never reachable")
+
+    orchestrator = _recovery_orchestrator(FakeRemote(), FakeTunnel(), monkeypatch, recovery_attempts=2)
+    orchestrator._wait_ready = always_fail
+    orchestrator._launch_agent = lambda session: None
+    orchestrator._enter_phase(Phase.READY)
+
+    with pytest.raises(RuntimeUnavailable, match="could not be recovered after 2"):
+        asyncio.run(orchestrator.ensure_ready())
+    assert FakeTunnel.starts == 2
+    assert orchestrator.recovery_attempts_used == 2
+    assert orchestrator.phase is Phase.DEGRADED
+    assert orchestrator.last_error_category.value == "tunnel"
+
+
+def test_manager_retries_retryable_startup_failure_within_budget():
+    from freehost.orchestrator import Deployment as _Deployment
+
+    class TransientOrchestrator:
+        def __init__(self):
+            self.starts = 0
+            self.recovering = False
+            self.recovery_attempts_used = 0
+            self.deployment = None
+
+        async def start(self):
+            self.starts += 1
+            if self.starts == 1:
+                from freehost.errors import TunnelError
+
+                raise TunnelError("ssh tunnel exited")
+
+            class Session:
+                name = "freehost"
+
+            class Hardware:
+                def as_dict(self):
+                    return {"gpu": "Tesla T4"}
+
+            deployment = _Deployment(session=Session(), hardware=Hardware(), tunnel=None, remote=object())
+            self.deployment = deployment
+            return deployment
+
+        async def ensure_ready(self):
+            return None
+
+        async def stop(self):
+            pass
+
+    async def scenario():
+        manager = RuntimeManager(Settings(runtime="colab", recovery_attempts=3))
+        fake = TransientOrchestrator()
+        manager.orchestrator = fake
+        manager.start_background()
+        runtime = await manager.ensure_ready()
+        assert runtime is manager.runtime
+        assert fake.starts == 2
+        assert manager.status == "ready"
+        assert manager.startup_attempts == 2
+
+    asyncio.run(scenario())
+
+
+def test_manager_does_not_retry_permanent_startup_failure():
+    class AuthOrchestrator:
+        def __init__(self):
+            self.starts = 0
+            self.recovering = False
+            self.recovery_attempts_used = 0
+            self.deployment = None
+
+        async def start(self):
+            self.starts += 1
+            raise RuntimeUnavailable("colab login required")
+
+        async def ensure_ready(self):
+            return None
+
+        async def stop(self):
+            pass
+
+    async def scenario():
+        manager = RuntimeManager(Settings(runtime="colab", recovery_attempts=3))
+        fake = AuthOrchestrator()
+        manager.orchestrator = fake
+        manager.start_background()
+        with pytest.raises(RuntimeUnavailable, match="colab login required"):
+            await manager.ensure_ready()
+        assert fake.starts == 1
+        assert manager.status == "error"
+
+    asyncio.run(scenario())
 
 
 def test_cancelled_startup_task_reports_cancellation():

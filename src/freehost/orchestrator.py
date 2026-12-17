@@ -15,6 +15,7 @@ import time
 from .colab import ColabCLI, Hardware, Session
 from .config import Settings, preflight_issues, requirements_for
 from .errors import (
+    RETRYABLE_CATEGORIES,
     ColabNotInstalled,
     FailureCategory,
     FreeHostError,
@@ -150,6 +151,7 @@ class ColabOrchestrator:
         self.phase_at = datetime.now(timezone.utc)
         self.last_error_category: FailureCategory | None = None
         self.recovery_attempts_used = 0
+        self._recovery_task: asyncio.Task | None = None
 
     def _set_phase(self, phase: Phase) -> None:
         if phase is self.phase:
@@ -431,32 +433,102 @@ class ColabOrchestrator:
         if output:
             self.log.warning("remote agent log tail:\n%s", output[-2000:])
 
-    async def ensure_ready(self) -> Deployment:
-        async with self._recovery_lock:
-            deployment = self.deployment
-            if deployment is None:
-                raise RuntimeUnavailable("Colab runtime is not provisioned")
-            try:
-                state = await deployment.remote.health()
-                if state.get("status") == "ready":
-                    return deployment
-            except FreeHostError:
-                pass
+    def _force_phase(self, phase: Phase) -> None:
+        self.phase = phase
+        self.phase_since = time.monotonic()
+        self.phase_at = datetime.now(timezone.utc)
 
-            self.log.warning("remote health check failed; restarting the SSH tunnel")
-            await asyncio.to_thread(deployment.tunnel.stop)
-            await asyncio.to_thread(deployment.tunnel.start)
-            await asyncio.to_thread(deployment.tunnel.wait_for_port, 30.0)
+    def _enter_phase(self, phase: Phase) -> None:
+        try:
+            self._set_phase(phase)
+        except ValueError:
+            self._force_phase(phase)
+
+    async def ensure_ready(self) -> Deployment:
+        if self.deployment is None:
+            raise RuntimeUnavailable("Colab runtime is not provisioned")
+        task = self._recovery_task
+        if task is None or task.done():
+            task = asyncio.create_task(self._recover())
+            self._recovery_task = task
+        return await asyncio.shield(task)
+
+    async def _recover(self) -> Deployment:
+        deployment = self.deployment
+        if deployment is None:
+            raise RuntimeUnavailable("Colab runtime is not provisioned")
+        self.recovery_attempts_used = 0
+        try:
+            state = await deployment.remote.health()
+            if state.get("status") == "ready":
+                return deployment
+            last_error: BaseException = RuntimeUnavailable(
+                f"remote reported status '{state.get('status')}'"
+            )
+        except FreeHostError as exc:
+            last_error = exc
+
+        self.log.warning("remote health check failed; starting bounded recovery (%s)", last_error)
+        self._enter_phase(Phase.RECOVERING)
+        attempts = self.settings.recovery_attempts
+        for attempt in range(1, attempts + 1):
+            self.recovery_attempts_used = attempt
+            if attempt > 1 and self.settings.recovery_backoff_seconds > 0:
+                await asyncio.sleep(
+                    min(self.settings.recovery_backoff_seconds * (2 ** (attempt - 2)), 8.0)
+                )
+            current = self.deployment or deployment
             try:
-                await self._wait_ready(deployment.remote, 60.0)
+                if attempt == 1:
+                    self.log.warning("recovery attempt 1: restarting the SSH tunnel")
+                    await self._restart_tunnel(current)
+                elif attempt == 2:
+                    self.log.warning("recovery attempt 2: relaunching the remote agent")
+                    await asyncio.to_thread(self._launch_agent, current.session.name)
+                    self._enter_phase(Phase.TUNNELING)
+                    await self._restart_tunnel(current)
+                else:
+                    self.log.warning("recovery attempt %s: reprovisioning the Colab session", attempt)
+                    current = await self._reprovision(current)
+                await self._wait_ready(current.remote, 60.0)
             except FreeHostError as exc:
-                await asyncio.to_thread(self._diagnose, deployment.session.name)
-                raise RuntimeUnavailable(
-                    "remote runtime was lost and could not be recovered. "
-                    "Restart FreeHost to reprovision the Colab session. "
-                    f"Details: {exc}"
-                ) from exc
-            return deployment
+                last_error = exc
+                self.last_error_category = classify_error(exc)
+                if self.last_error_category not in RETRYABLE_CATEGORIES and (
+                    self.last_error_category is not FailureCategory.UNKNOWN
+                ):
+                    break
+                continue
+            self.last_error_category = None
+            self._enter_phase(Phase.READY)
+            return self.deployment or current
+
+        self._enter_phase(Phase.DEGRADED)
+        self.last_error_category = classify_error(last_error)
+        await asyncio.to_thread(self._diagnose, deployment.session.name)
+        raise RuntimeUnavailable(
+            "remote runtime was lost and could not be recovered after "
+            f"{attempts} bounded attempt(s). Restart FreeHost to reprovision the "
+            f"Colab session. Details: {redact_secret(str(last_error), [self._token])}"
+        ) from last_error
+
+    async def _restart_tunnel(self, deployment: Deployment) -> None:
+        await asyncio.to_thread(deployment.tunnel.stop)
+        await asyncio.to_thread(deployment.tunnel.start)
+        await asyncio.to_thread(deployment.tunnel.wait_for_port, 30.0)
+
+    async def _reprovision(self, deployment: Deployment) -> Deployment:
+        try:
+            await deployment.remote.close()
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(deployment.tunnel.stop)
+        except Exception:
+            pass
+        if self.deployment is deployment:
+            self.deployment = None
+        return await self.start()
 
     async def probe(self, timeout: float = 3.0) -> dict:
         deployment = self.deployment
@@ -466,11 +538,19 @@ class ColabOrchestrator:
 
     @property
     def recovering(self) -> bool:
-        return self._recovery_lock.locked()
+        return self._recovery_task is not None and not self._recovery_task.done()
 
     async def stop(self, *, stop_session: bool = False) -> None:
+        task = self._recovery_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
         deployment = self.deployment
         self.deployment = None
+        self._enter_phase(Phase.STOPPED)
         if deployment is not None:
             await deployment.remote.close()
             await asyncio.to_thread(deployment.tunnel.stop)
@@ -669,38 +749,56 @@ class RuntimeManager:
             return self._snapshot()
 
     async def ensure_ready(self) -> RemoteInference:
-        if self.status == "starting":
-            task = self._task
-            if task is None:
-                raise RuntimeUnavailable(
-                    "Colab runtime is still provisioning but no startup task is running"
-                )
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                if task.cancelled():
-                    raise RuntimeUnavailable(
-                        "FreeHost startup was cancelled before the runtime became ready"
-                    ) from None
-                raise
-            except Exception:
-                pass
+        while True:
             if self.status == "starting":
-                raise RuntimeUnavailable(
-                    "Colab runtime provisioning ended without becoming ready"
-                )
-        if self.status == "error":
-            raise RuntimeUnavailable(self.error or "Colab runtime failed to start")
+                task = self._task
+                if task is None:
+                    raise RuntimeUnavailable(
+                        "Colab runtime is still provisioning but no startup task is running"
+                    )
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    if task.cancelled():
+                        raise RuntimeUnavailable(
+                            "FreeHost startup was cancelled before the runtime became ready"
+                        ) from None
+                    raise
+                except Exception:
+                    pass
+                if self.status == "starting":
+                    raise RuntimeUnavailable(
+                        "Colab runtime provisioning ended without becoming ready"
+                    )
+                continue
+            if self.status == "error":
+                category = self._error_category or classify_error(self.error or "")
+                budget = max(1, self.settings.recovery_attempts)
+                if category in RETRYABLE_CATEGORIES and self.startup_attempts < budget:
+                    self.log.warning(
+                        "startup failed with a retryable error (%s); retrying provisioning (%s/%s)",
+                        category.value,
+                        self.startup_attempts + 1,
+                        budget,
+                    )
+                    self.error = None
+                    self._error_category = None
+                    self.start_background()
+                    continue
+                raise RuntimeUnavailable(self.error or "Colab runtime failed to start")
+            break
         if self.runtime is None:
             raise RuntimeUnavailable("Colab runtime is not available")
         try:
             await self.orchestrator.ensure_ready()
         except FreeHostError as exc:
             self.status = "degraded"
-            self.recovery_error = str(exc)
+            self.recovery_error = redact_secret(str(exc))
+            self._set_error_category(exc)
             raise
         self.status = "ready"
         self.recovery_error = None
+        self._error_category = None
         return self.runtime
 
     async def close(self) -> None:
