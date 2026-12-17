@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
 import logging
 import os
 from pathlib import Path
@@ -12,9 +14,81 @@ import time
 
 from .colab import ColabCLI, Hardware, Session
 from .config import Settings, preflight_issues, requirements_for
-from .errors import ColabNotInstalled, FreeHostError, RuntimeUnavailable, TunnelError
+from .errors import (
+    ColabNotInstalled,
+    FailureCategory,
+    FreeHostError,
+    RuntimeUnavailable,
+    TunnelError,
+    classify_error,
+    redact_secret,
+)
 from .remote import RemoteInference
 from .tunnel import SSHTunnel
+
+
+class Phase(str, Enum):
+    IDLE = "idle"
+    STARTING = "starting"
+    PROVISIONING = "provisioning"
+    LAUNCHING_AGENT = "launching_agent"
+    TUNNELING = "tunneling"
+    RESOLVING = "resolving"
+    DOWNLOADING = "downloading"
+    LOADING = "loading"
+    READY = "ready"
+    RECOVERING = "recovering"
+    DEGRADED = "degraded"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+PHASE_TRANSITIONS: dict[Phase, frozenset[Phase]] = {
+    Phase.IDLE: frozenset({Phase.STARTING, Phase.STOPPED}),
+    Phase.STARTING: frozenset({Phase.PROVISIONING, Phase.FAILED, Phase.STOPPED}),
+    Phase.PROVISIONING: frozenset(
+        {Phase.LAUNCHING_AGENT, Phase.TUNNELING, Phase.RECOVERING, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.LAUNCHING_AGENT: frozenset(
+        {Phase.TUNNELING, Phase.RESOLVING, Phase.DOWNLOADING, Phase.LOADING, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.TUNNELING: frozenset(
+        {Phase.RESOLVING, Phase.DOWNLOADING, Phase.LOADING, Phase.READY, Phase.RECOVERING, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.RESOLVING: frozenset(
+        {Phase.DOWNLOADING, Phase.LOADING, Phase.READY, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.DOWNLOADING: frozenset(
+        {Phase.RESOLVING, Phase.LOADING, Phase.READY, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.LOADING: frozenset({Phase.DOWNLOADING, Phase.READY, Phase.FAILED, Phase.STOPPED}),
+    Phase.READY: frozenset(
+        {Phase.RECOVERING, Phase.DEGRADED, Phase.STARTING, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.RECOVERING: frozenset(
+        {
+            Phase.TUNNELING,
+            Phase.LAUNCHING_AGENT,
+            Phase.PROVISIONING,
+            Phase.STARTING,
+            Phase.READY,
+            Phase.DEGRADED,
+            Phase.FAILED,
+            Phase.STOPPED,
+        }
+    ),
+    Phase.DEGRADED: frozenset(
+        {Phase.RECOVERING, Phase.READY, Phase.STARTING, Phase.FAILED, Phase.STOPPED}
+    ),
+    Phase.FAILED: frozenset({Phase.STARTING, Phase.RECOVERING, Phase.STOPPED}),
+    Phase.STOPPED: frozenset({Phase.STARTING, Phase.FAILED, Phase.STOPPED}),
+}
+
+_REMOTE_PHASES = {
+    "resolving": Phase.RESOLVING,
+    "downloading": Phase.DOWNLOADING,
+    "loading": Phase.LOADING,
+}
 
 REMOTE_DIR = "/content/freehost"
 AGENT_NAME = "remote_agent.py"
@@ -71,8 +145,33 @@ class ColabOrchestrator:
         self.deployment: Deployment | None = None
         self._token = ""
         self._recovery_lock = asyncio.Lock()
+        self.phase = Phase.IDLE
+        self.phase_since = time.monotonic()
+        self.phase_at = datetime.now(timezone.utc)
+        self.last_error_category: FailureCategory | None = None
+        self.recovery_attempts_used = 0
+
+    def _set_phase(self, phase: Phase) -> None:
+        if phase is self.phase:
+            return
+        if phase not in PHASE_TRANSITIONS[self.phase]:
+            raise ValueError(f"invalid lifecycle transition {self.phase.value} -> {phase.value}")
+        self.phase = phase
+        self.phase_since = time.monotonic()
+        self.phase_at = datetime.now(timezone.utc)
+
+    def mark_failed(self, exc: BaseException | str) -> None:
+        self.last_error_category = classify_error(exc)
+        try:
+            self._set_phase(Phase.FAILED)
+        except ValueError:
+            self.phase = Phase.FAILED
+            self.phase_since = time.monotonic()
+            self.phase_at = datetime.now(timezone.utc)
 
     async def start(self) -> Deployment:
+        self._set_phase(Phase.STARTING)
+        self._set_phase(Phase.PROVISIONING)
         version = await asyncio.to_thread(self.colab.require_installed)
         self.log.info("Colab CLI %s detected", version)
         await asyncio.to_thread(self.colab.auth_state)
@@ -126,7 +225,9 @@ class ColabOrchestrator:
 
         self._token = secrets.token_urlsafe(32)
         await asyncio.to_thread(self._upload, session.name, self._token)
+        self._set_phase(Phase.LAUNCHING_AGENT)
         await asyncio.to_thread(self._launch_agent, session.name)
+        self._set_phase(Phase.TUNNELING)
 
         tunnel = SSHTunnel(
             session=session.name,
@@ -148,7 +249,8 @@ class ColabOrchestrator:
                 timeout=self.settings.request_timeout,
             )
             await self._wait_ready(remote, self.settings.boot_timeout)
-        except BaseException:
+        except BaseException as exc:
+            self.mark_failed(exc)
             if remote is not None:
                 try:
                     await asyncio.to_thread(self._diagnose, session.name)
@@ -172,6 +274,9 @@ class ColabOrchestrator:
             remote=remote,
             token=self._token,
         )
+        self.last_error_category = None
+        self.recovery_attempts_used = 0
+        self._set_phase(Phase.READY)
         return self.deployment
 
     def _release_managed_agent(self, session: str) -> None:
@@ -284,6 +389,14 @@ class ColabOrchestrator:
                 last = str(exc)
             else:
                 status = state.get("status")
+                remote_phase = _REMOTE_PHASES.get(str(state.get("phase") or ""))
+                if remote_phase is not None and remote_phase is not self.phase:
+                    try:
+                        self._set_phase(remote_phase)
+                    except ValueError:
+                        self.phase = remote_phase
+                        self.phase_since = time.monotonic()
+                        self.phase_at = datetime.now(timezone.utc)
                 if status == "ready":
                     self.log.info(
                         "Remote model ready: %s on %s in %ss",
@@ -294,7 +407,8 @@ class ColabOrchestrator:
                     return state
                 if status == "error":
                     raise RuntimeUnavailable(
-                        f"remote model failed to load: {state.get('error')}"
+                        "remote model failed to load: "
+                        + redact_secret(str(state.get("error") or "unknown error"), [self._token])
                     )
                 last = str(status or "unknown")
             await asyncio.sleep(2.0)
@@ -381,11 +495,45 @@ class RuntimeManager:
         self.state: dict = {}
         self._task: asyncio.Task | None = None
         self._probe_lock = asyncio.Lock()
+        self._created_at = datetime.now(timezone.utc)
+        self._started_monotonic: float | None = None
+        self._started_at: datetime | None = None
+        self._phase = "idle"
+        self._phase_since = time.monotonic()
+        self._error_category: FailureCategory | None = None
+        self.startup_attempts = 0
+        self._remote_state: dict = {}
+
+    def _sync_phase(self) -> str:
+        raw = getattr(self.orchestrator, "phase", None)
+        if raw is not None:
+            value = raw.value if isinstance(raw, Phase) else str(raw)
+        else:
+            value = {
+                "idle": "idle",
+                "starting": "starting",
+                "ready": "ready",
+                "degraded": "degraded",
+                "error": "failed",
+            }.get(self.status, self.status)
+        if getattr(self.orchestrator, "recovering", False):
+            value = Phase.RECOVERING.value
+        if value != self._phase:
+            self._phase = value
+            self._phase_since = time.monotonic()
+        return value
+
+    def _set_error_category(self, source: BaseException | str | None) -> None:
+        self._error_category = classify_error(source) if source else None
 
     def start_background(self) -> None:
         if self._task is not None and not self._task.done():
             return
         self.status = "starting"
+        self.startup_attempts += 1
+        if self._started_monotonic is None:
+            self._started_monotonic = time.monotonic()
+            self._started_at = datetime.now(timezone.utc)
         self._task = asyncio.create_task(self._initialize())
 
     async def _initialize(self) -> None:
@@ -400,21 +548,54 @@ class RuntimeManager:
             self.status = "ready"
             self.error = None
             self.recovery_error = None
+            self._error_category = None
+            self._remote_state = {}
         except FreeHostError as exc:
-            self.error = str(exc)
+            self.error = redact_secret(str(exc))
+            self._set_error_category(exc)
             self.status = "error"
-            self.log.error("Colab provisioning failed: %s", exc)
-        except Exception as exc:  # keep the API alive and expose a safe error
-            self.error = f"{type(exc).__name__}: {exc}"
+            mark_failed = getattr(self.orchestrator, "mark_failed", None)
+            if callable(mark_failed):
+                mark_failed(exc)
+            self.log.error("Colab provisioning failed: %s", self.error)
+        except Exception as exc:
+            self.error = redact_secret(f"{type(exc).__name__}: {exc}")
+            self._set_error_category(exc)
             self.status = "error"
+            mark_failed = getattr(self.orchestrator, "mark_failed", None)
+            if callable(mark_failed):
+                mark_failed(exc)
             self.log.exception("unexpected Colab provisioning failure")
 
     def _snapshot(self) -> dict:
+        phase = self._sync_phase()
+        deployment = getattr(self.orchestrator, "deployment", None)
+        tunnel = getattr(deployment, "tunnel", None) if deployment is not None else None
+        tunnel_alive = tunnel.is_alive() if tunnel is not None and hasattr(tunnel, "is_alive") else None
+        category = self._error_category
+        if category is None:
+            source = self.error or self.recovery_error
+            category = classify_error(source) if source else None
+        now = time.monotonic()
         return {
             "status": self.status,
-            "ready": self.status == "ready",
+            "phase": phase,
+            "ready": self.status == "ready" and not getattr(self.orchestrator, "recovering", False),
             "error": self.error,
             "recovery_error": self.recovery_error,
+            "error_category": category.value if category is not None else None,
+            "recovering": bool(getattr(self.orchestrator, "recovering", False)),
+            "recovery_attempts_used": int(getattr(self.orchestrator, "recovery_attempts_used", 0) or 0),
+            "startup_attempts": self.startup_attempts,
+            "precision": requirements_for(self.settings).precision,
+            "model_id": self.settings.model_id,
+            "hf_model": self.settings.model,
+            "tunnel_alive": tunnel_alive,
+            "remote": dict(self._remote_state) if self._remote_state else None,
+            "started_at": self._started_at.isoformat() if self._started_at else None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "elapsed_seconds": round(now - self._started_monotonic, 3) if self._started_monotonic else None,
+            "phase_elapsed_seconds": round(now - self._phase_since, 3),
             **self.state,
         }
 
@@ -445,19 +626,46 @@ class RuntimeManager:
                 self.recovery_error = (
                     f"readiness probe timed out after {timeout + 1.0:.1f}s"
                 )
+                self._set_error_category(self.recovery_error)
                 return self._snapshot()
             except FreeHostError as exc:
                 self.status = "degraded"
-                self.recovery_error = str(exc)
+                self.recovery_error = redact_secret(str(exc))
+                self._set_error_category(exc)
                 return self._snapshot()
+            self._remote_state = {
+                key: state[key]
+                for key in (
+                    "status",
+                    "phase",
+                    "model",
+                    "device",
+                    "gpu",
+                    "vram_total_mb",
+                    "vram_used_mb",
+                    "cache_bytes",
+                    "disk_free_bytes",
+                    "revision",
+                    "quantization",
+                    "artifact_bytes",
+                    "cache_hit",
+                    "download_s",
+                    "model_load_s",
+                    "loaded_at",
+                    "error",
+                )
+                if key in state
+            }
             remote_status = state.get("status")
             if remote_status == "ready":
                 self.status = "ready"
                 self.recovery_error = None
+                self._error_category = None
             else:
                 self.status = "degraded"
                 self.recovery_error = f"remote reported status '{remote_status}'"
-                self.error = self.error if remote_status != "error" else str(state.get("error"))
+                self._set_error_category(self.recovery_error)
+                self.error = self.error if remote_status != "error" else redact_secret(str(state.get("error")))
             return self._snapshot()
 
     async def ensure_ready(self) -> RemoteInference:

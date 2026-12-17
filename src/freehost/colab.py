@@ -49,9 +49,9 @@ echo FREEHOST_HW_END
 
 
 def redact(text: str) -> str:
-    text = re.sub(r"(?i)(token|code|state|key)=([^&\s]+)", r"\1=<redacted>", text)
-    text = re.sub(r"(?i)(authorization:\s*bearer\s+)\S+", r"\1<redacted>", text)
-    return text.strip()
+    from .errors import redact_secret
+
+    return redact_secret(text)
 
 
 @dataclass(frozen=True)

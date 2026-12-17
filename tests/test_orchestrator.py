@@ -600,6 +600,42 @@ def test_failed_startup_surfaces_actual_error_to_waiters():
     asyncio.run(scenario())
 
 
+def test_phase_machine_accepts_startup_path_and_rejects_skips():
+    from freehost.orchestrator import PHASE_TRANSITIONS, Phase
+
+    orchestrator = ColabOrchestrator(Settings(), colab=ReadyColab())
+    for phase in (
+        Phase.STARTING,
+        Phase.PROVISIONING,
+        Phase.LAUNCHING_AGENT,
+        Phase.TUNNELING,
+        Phase.DOWNLOADING,
+        Phase.LOADING,
+        Phase.READY,
+    ):
+        orchestrator._set_phase(phase)
+        assert orchestrator.phase is phase
+    assert Phase.READY in PHASE_TRANSITIONS[Phase.LOADING]
+    with pytest.raises(ValueError, match="invalid lifecycle transition"):
+        orchestrator._set_phase(Phase.DOWNLOADING)
+    orchestrator._set_phase(Phase.RECOVERING)
+    orchestrator._set_phase(Phase.READY)
+    assert orchestrator.phase is Phase.READY
+
+
+def test_failure_classification_distinguishes_categories():
+    from freehost.errors import FailureCategory, TunnelError, classify_error
+
+    assert classify_error(TunnelError("ssh died")) is FailureCategory.TUNNEL
+    assert classify_error("CUDA out of memory") is FailureCategory.GPU_OOM
+    assert classify_error(RuntimeUnavailable("colab login required")) is FailureCategory.AUTH
+    assert classify_error("quota exhausted: no GPU available") is FailureCategory.QUOTA
+    assert classify_error("remote model failed to load: bad weights") is FailureCategory.MODEL_LOAD
+    assert classify_error("session has no GPU; run freehost down") is FailureCategory.GPU_UNAVAILABLE
+    assert classify_error("readiness probe timed out after 4s") is FailureCategory.TIMEOUT
+    assert classify_error("connection refused by peer") is FailureCategory.TRANSIENT
+
+
 def test_cancelled_startup_task_reports_cancellation():
     async def scenario():
         fake = SlowOrchestrator()

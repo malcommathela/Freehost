@@ -299,12 +299,18 @@ class Settings:
     quantization: str | None = None
     model_revision: str | None = None
     allow_resource_override: bool = False
+    recovery_attempts: int = 3
+    recovery_backoff_seconds: float = 1.0
 
     def __post_init__(self) -> None:
         if self.cache_max_bytes <= 0:
             raise ValueError("cache_max_bytes must be positive")
         if self.disk_reserve_bytes < 0:
             raise ValueError("disk_reserve_bytes must not be negative")
+        if self.recovery_attempts < 0:
+            raise ValueError("recovery_attempts must not be negative")
+        if self.recovery_backoff_seconds < 0:
+            raise ValueError("recovery_backoff_seconds must not be negative")
         object.__setattr__(self, "quantization", normalize_quantization(self.quantization))
         if self.model_revision is not None and not self.model_revision.strip():
             raise ValueError("model_revision must not be blank")
@@ -357,6 +363,13 @@ class Settings:
             model_revision=os.getenv("FREEHOST_MODEL_REVISION") or None,
             allow_resource_override=os.getenv("FREEHOST_ALLOW_RESOURCE_OVERRIDE", "").strip().lower()
             in {"1", "true", "yes"},
+            recovery_attempts=parse_positive_int(
+                os.getenv("FREEHOST_RECOVERY_ATTEMPTS"),
+                3,
+                "FREEHOST_RECOVERY_ATTEMPTS",
+                allow_zero=True,
+            ),
+            recovery_backoff_seconds=float(os.getenv("FREEHOST_RECOVERY_BACKOFF_SECONDS", "1.0")),
         )
 
     def resolved_ssh_key(self) -> Path:
