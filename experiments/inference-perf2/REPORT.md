@@ -133,15 +133,17 @@ parsing and lifecycle behaviour unchanged. New stats fields are additive
    one entry — the exact prompt token ids plus a GPU clone of the KV cache
    cropped to the prompt length (bounded: ≥128 and ≤8192 tokens,
    `FREEHOST_PREFIX_CACHE*` knobs). The next request computes the exact common
-   token prefix; if ≥128 tokens match, generation receives
-   `past_key_values=<cloned, cropped cache>` and only the suffix tokens, so
-   prefill cost for the shared prefix is skipped. Isolation is by exact token
-   equality: different conversations share nothing unless their rendered
-   prompts genuinely share a token prefix (the common system prompt), and the
-   cache is cloned before reuse so generation never mutates the stored entry.
-   Works across the Transformers ≥4.45,<6 range installed remotely
-   (`DynamicCache.crop` when present, layer-slicing and legacy-tuple fallbacks
-   otherwise).
+   token prefix; if ≥128 tokens match, generation receives the full prompt
+   ids plus `past_key_values=<cloned, cropped cache>` (the library slices
+   internally to the uncached suffix — see §8.3 for why suffix-only feeding
+   was removed), so prefill cost for the shared prefix is skipped. Isolation
+   is by exact token equality: different conversations share nothing unless
+   their rendered prompts genuinely share a token prefix (the common system
+   prompt), and the cache is cloned before reuse so generation never mutates
+   the stored entry. Cropping uses `DynamicCache.crop` with per-version
+   semantics detection (target-length on 4.x, tokens-to-remove on 5.x),
+   with layer-slicing and legacy-tuple fallbacks. Enforced floor:
+   transformers ≥4.45 (checked at load); validated on 4.57.6 and 5.x (§8.3).
 
 Rejected: MTP/draft-model speculation (no compatible head/checkpoint),
 Colibrì backend (no overlapping models; expert paging previously measured as
@@ -225,9 +227,9 @@ remote environment installs latest `<6`, i.e. 5.x).
 - n=1 per cell on T4; run-to-run variance (especially download and short
   decode rates) exceeds some deltas. The load, RSS, TTFT-repeat, and
   hash-equality results are large relative to that variance.
-- The Transformers ≤4 prefix-cache feeding path (suffix ids) is unit-tested
-  for selection logic only; the ≥5 path is T4-validated. Remote installs pin
-  `transformers>=4.45,<6` unpinned-upper, so Colab gets the validated 5.x line.
+- Superseded by §8: repeated measurements replaced the n=1 figures above,
+  and the ≤4 feeding path was re-validated on real 4.x (full-ids feeding;
+  suffix path deleted). Remote installs pin `transformers>=4.45,<6`.
 
 ## 8. Validation addendum — repeated benchmarks, compatibility, hardening (2026-12-19)
 
