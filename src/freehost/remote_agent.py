@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import copy
 import hmac
 import inspect
@@ -88,7 +89,6 @@ STATE: dict[str, Any] = {
 _MODEL: Any = None
 _TOKENIZER: Any = None
 _LOAD_LOCK = threading.Lock()
-_GENERATION_LOCK = threading.Lock()
 _PREFIX_CACHE: dict[str, Any] = {"token_ids": [], "cache": None}
 
 
@@ -140,6 +140,29 @@ def clone_and_crop_cache(cache: Any, length: int) -> Any:
     return crop_cache(copy.deepcopy(cache), length)
 
 
+def cache_seq_length(cache: Any) -> int | None:
+    if cache is None:
+        return None
+    get_seq_length = getattr(cache, "get_seq_length", None)
+    if callable(get_seq_length):
+        try:
+            return int(get_seq_length())
+        except Exception:
+            pass
+    layers = getattr(cache, "layers", None)
+    if layers:
+        try:
+            return int(layers[0].keys.shape[2])
+        except Exception:
+            pass
+    if isinstance(cache, (tuple, list)) and cache:
+        try:
+            return int(cache[0][0].shape[2])
+        except Exception:
+            pass
+    return None
+
+
 def prefix_cache_lookup(token_ids: list[int]) -> tuple[int, Any]:
     if not PREFIX_CACHE_ENABLED or _PREFIX_CACHE["cache"] is None:
         return 0, None
@@ -148,6 +171,9 @@ def prefix_cache_lookup(token_ids: list[int]) -> tuple[int, Any]:
         max(len(token_ids) - 1, 0),
     )
     if hit < PREFIX_CACHE_MIN_TOKENS:
+        return 0, None
+    available = cache_seq_length(_PREFIX_CACHE["cache"])
+    if available is not None and available < hit:
         return 0, None
     return hit, clone_and_crop_cache(_PREFIX_CACHE["cache"], hit)
 
@@ -160,8 +186,44 @@ def prefix_cache_store(token_ids: list[int], cache: Any) -> None:
         or len(token_ids) > PREFIX_CACHE_MAX_TOKENS
     ):
         return
+    stored = clone_and_crop_cache(cache, len(token_ids))
+    if cache_seq_length(stored) not in (None, len(token_ids)):
+        return
     _PREFIX_CACHE["token_ids"] = list(token_ids)
-    _PREFIX_CACHE["cache"] = clone_and_crop_cache(cache, len(token_ids))
+    _PREFIX_CACHE["cache"] = stored
+
+
+class FairGenerationLock:
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._queue: collections.deque[int] = collections.deque()
+        self._held = False
+        self._next_ticket = 0
+
+    def acquire(self, cancel: threading.Event | None = None) -> bool:
+        with self._condition:
+            ticket = self._next_ticket
+            self._next_ticket += 1
+            self._queue.append(ticket)
+            try:
+                while self._held or not self._queue or self._queue[0] != ticket:
+                    if cancel is not None and cancel.is_set():
+                        return False
+                    self._condition.wait(timeout=0.1)
+                self._held = True
+                return True
+            finally:
+                if ticket in self._queue:
+                    self._queue.remove(ticket)
+                self._condition.notify_all()
+
+    def release(self) -> None:
+        with self._condition:
+            self._held = False
+            self._condition.notify_all()
+
+
+_GENERATION_LOCK = FairGenerationLock()
 
 
 def cache_feed_tokens(prompt_tokens: int, cached_tokens: int, transformers_major: int) -> int:
@@ -1007,14 +1069,42 @@ def validate_quantization(
         )
 
 
+def total_ram_bytes() -> int | None:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys) or None
+        except Exception:
+            return None
+    return None
+
+
 def check_resource_env(torch: Any, device: str) -> None:
     problems: list[str] = []
     min_ram = _int_env_or_none("FREEHOST_MIN_RAM_BYTES")
     if min_ram is not None:
-        try:
-            total_ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (AttributeError, OSError, ValueError):
-            total_ram = None
+        total_ram = total_ram_bytes()
         if total_ram is None:
             problems.append("RAM: total RAM could not be measured")
         elif total_ram < min_ram:
@@ -1188,8 +1278,13 @@ def _run_generation(
     out: "queue.Queue[tuple[str, Any]]",
     cancel: threading.Event,
 ) -> None:
-    with _GENERATION_LOCK:
+    if not _GENERATION_LOCK.acquire(cancel):
+        out.put(("error", "cancelled while waiting for generation lock"))
+        return
+    try:
         _run_generation_locked(request, out, cancel)
+    finally:
+        _GENERATION_LOCK.release()
 
 
 def _run_generation_locked(

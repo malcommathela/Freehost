@@ -691,6 +691,72 @@ def test_crop_cache_legacy_tuple():
     assert cropped[0][1].shape[2] == 3
 
 
+def test_total_ram_bytes_measurable():
+    total = remote_agent.total_ram_bytes()
+    assert isinstance(total, int) and total > 0
+
+
+def test_fair_generation_lock_fifo_and_cancel():
+    import threading
+    import time
+
+    lock = remote_agent.FairGenerationLock()
+    order = []
+    hold = threading.Event()
+
+    def worker(name, cancel=None, gate=False):
+        if lock.acquire(cancel):
+            order.append(name)
+            if gate:
+                hold.wait(timeout=5)
+            lock.release()
+            return True
+        return False
+
+    first = threading.Thread(target=worker, args=("first", None, True))
+    first.start()
+    time.sleep(0.2)
+    results = {}
+
+    def queued(name):
+        results[name] = worker(name)
+
+    threads = [threading.Thread(target=queued, args=(f"q{i}",)) for i in range(3)]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.05)
+    cancelled = threading.Event()
+    cancel_result = {}
+
+    def cancellable():
+        cancel_result["ok"] = worker("cancelled", cancelled)
+
+    cancel_thread = threading.Thread(target=cancellable)
+    cancel_thread.start()
+    time.sleep(0.2)
+    cancelled.set()
+    cancel_thread.join(timeout=5)
+    assert not cancel_thread.is_alive()
+    assert cancel_result["ok"] is False
+    hold.set()
+    first.join(timeout=5)
+    for thread in threads:
+        thread.join(timeout=5)
+    assert order == ["first", "q0", "q1", "q2"]
+
+
+def test_prefix_cache_store_rejects_short_cache(monkeypatch):
+    class ShortCache(FakeCache):
+        def get_seq_length(self):
+            return 3
+
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MIN_TOKENS", 4)
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MAX_TOKENS", 100)
+    monkeypatch.setattr(remote_agent, "_PREFIX_CACHE", {"token_ids": [], "cache": None})
+    remote_agent.prefix_cache_store(list(range(20)), ShortCache(3))
+    assert remote_agent._PREFIX_CACHE["cache"] is None
+
+
 def test_cache_accounting_follows_blob_chains_to_shared_cas(tmp_path):
     cas = tmp_path / "blobs" / "aa" / "casfile"
     cas.parent.mkdir(parents=True)
