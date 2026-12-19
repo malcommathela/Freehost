@@ -164,6 +164,14 @@ def prefix_cache_store(token_ids: list[int], cache: Any) -> None:
     _PREFIX_CACHE["cache"] = clone_and_crop_cache(cache, len(token_ids))
 
 
+def cache_feed_tokens(prompt_tokens: int, cached_tokens: int, transformers_major: int) -> int:
+    if cached_tokens <= 0:
+        return prompt_tokens
+    if transformers_major >= 5:
+        return prompt_tokens
+    return prompt_tokens - cached_tokens
+
+
 def build_generate_options(
     temperature: float | None,
     top_p: float | None,
@@ -1220,13 +1228,19 @@ def _run_generation_locked(
         prompt_ids = inputs["input_ids"][0].tolist()
         cached_tokens, past_key_values = prefix_cache_lookup(prompt_ids)
         lookup_tokens = PROMPT_LOOKUP_TOKENS if past_key_values is None else 0
-        if past_key_values is not None:
+        import transformers
+
+        transformers_major = int(transformers.__version__.split(".")[0])
+        fed_tokens = cache_feed_tokens(prompt_tokens, cached_tokens, transformers_major)
+        if past_key_values is not None and fed_tokens < prompt_tokens:
             generate_inputs: dict[str, Any] = {
                 "input_ids": torch.tensor(
                     [prompt_ids[cached_tokens:]], device=inputs["input_ids"].device
                 ),
                 "past_key_values": past_key_values,
             }
+        elif past_key_values is not None:
+            generate_inputs = {**inputs, "past_key_values": past_key_values}
         else:
             generate_inputs = dict(inputs)
         generate_kwargs: dict[str, Any] = {
@@ -1293,7 +1307,7 @@ def _run_generation_locked(
         outputs = holder.get("outputs")
         sequences = getattr(outputs, "sequences", outputs)
         if sequences is not None:
-            completion_tokens = int(sequences.shape[1]) - (prompt_tokens - cached_tokens)
+            completion_tokens = int(sequences.shape[1]) - fed_tokens
         else:
             completion_tokens = len(
                 _TOKENIZER(raw_text, add_special_tokens=False)["input_ids"]

@@ -634,6 +634,12 @@ def test_prefix_cache_rejects_oversized_and_disabled(monkeypatch):
     assert remote_agent.prefix_cache_lookup(list(range(8))) == (0, None)
 
 
+def test_cache_feed_tokens_by_transformers_major():
+    assert remote_agent.cache_feed_tokens(100, 0, 5) == 100
+    assert remote_agent.cache_feed_tokens(100, 40, 5) == 100
+    assert remote_agent.cache_feed_tokens(100, 40, 4) == 60
+
+
 def test_build_generate_options_prompt_lookup_gating():
     greedy = remote_agent.build_generate_options(0, None, 5)
     assert greedy["do_sample"] is False
