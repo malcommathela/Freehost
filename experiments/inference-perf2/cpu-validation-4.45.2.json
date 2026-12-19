@@ -1,0 +1,201 @@
+{
+  "torch": "2.16.0+cpu",
+  "transformers": "4.45.2",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "device": "cpu",
+  "checks": {
+    "prompt_lookup_coding_equal": true,
+    "prompt_lookup_repeat_equal": true,
+    "prompt_lookup3_repeat_equal": true,
+    "prompt_lookup8_repeat_equal": true,
+    "prefix_repeat_equal": true,
+    "prefix_repeat_cached_tokens": 514,
+    "prefix_hit_positive": true,
+    "prefix_mismatch_equal_baseline": true,
+    "prefix_mismatch_no_leak": true,
+    "same_prefix_other_conversation_equal": true,
+    "same_prefix_cached_tokens": 489,
+    "prefix_followup_equal": true,
+    "cancelled_thread_finished": true,
+    "after_cancel_equal_baseline": true,
+    "conc_coding_equal": true,
+    "conc_other_equal": true,
+    "tool_calls_equal": true,
+    "tool_text_equal": true,
+    "stop_sequence_respected": true,
+    "sampled_completes": true,
+    "prefix_cache_bounded": true
+  },
+  "runs": {
+    "baseline_coding": {
+      "elapsed_s": 7.906,
+      "text": "```python\ndef add(a, b):\n    return a + b\n```",
+      "stats": {
+        "ttft_ms": 4580.2,
+        "prompt_tokens": 515,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 0,
+        "completion_tokens": 17,
+        "decode_tokens_per_s": 5.22,
+        "total_ms": 7836.2,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "52ef41715ccdb686"
+    },
+    "baseline_repeat": {
+      "elapsed_s": 13.997,
+      "text": "```python\ndef f(x):\n    return x + 1\n\ndef g(y):\n    return f(y) * 2\n\ndef h(z):\n    return g(z) - 3\n```",
+      "stats": {
+        "ttft_ms": 4802.8,
+        "prompt_tokens": 535,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 0,
+        "completion_tokens": 42,
+        "decode_tokens_per_s": 4.57,
+        "total_ms": 13984.8,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "af9f0a60e64d8d12"
+    },
+    "baseline_other": {
+      "elapsed_s": 1.463,
+      "text": "42",
+      "stats": {
+        "ttft_ms": 1459.9,
+        "prompt_tokens": 36,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 0,
+        "completion_tokens": 3,
+        "decode_tokens_per_s": 6369.43,
+        "total_ms": 1460.4,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "73475cb40a568e8d"
+    },
+    "lookup_repeat": {
+      "elapsed_s": 10.198,
+      "text": "```python\ndef f(x):\n    return x + 1\n\ndef g(y):\n    return f(y) * 2\n\ndef h(z):\n    return g(z) - 3\n```",
+      "stats": {
+        "ttft_ms": 5326.5,
+        "prompt_tokens": 535,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 5,
+        "completion_tokens": 42,
+        "decode_tokens_per_s": 8.64,
+        "total_ms": 10189.7,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "af9f0a60e64d8d12"
+    },
+    "lookup3_repeat": {
+      "elapsed_s": 11.433,
+      "text": "```python\ndef f(x):\n    return x + 1\n\ndef g(y):\n    return f(y) * 2\n\ndef h(z):\n    return g(z) - 3\n```",
+      "stats": {
+        "ttft_ms": 4771.5,
+        "prompt_tokens": 535,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 3,
+        "completion_tokens": 42,
+        "decode_tokens_per_s": 6.31,
+        "total_ms": 11425.5,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "af9f0a60e64d8d12"
+    },
+    "lookup8_repeat": {
+      "elapsed_s": 9.408,
+      "text": "```python\ndef f(x):\n    return x + 1\n\ndef g(y):\n    return f(y) * 2\n\ndef h(z):\n    return g(z) - 3\n```",
+      "stats": {
+        "ttft_ms": 4587.4,
+        "prompt_tokens": 535,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 8,
+        "completion_tokens": 42,
+        "decode_tokens_per_s": 8.72,
+        "total_ms": 9402.2,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "af9f0a60e64d8d12"
+    },
+    "tool_lookup": {
+      "elapsed_s": 6.501,
+      "text": "",
+      "stats": {
+        "ttft_ms": 1916.7,
+        "prompt_tokens": 176,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 5,
+        "completion_tokens": 20,
+        "decode_tokens_per_s": 4.37,
+        "total_ms": 6493.7,
+        "cancelled": false,
+        "tool_calls": 1,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [
+        {
+          "id": "call_43f2816cc9164368bdc290a6",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"city\": \"Paris\"}"
+          }
+        }
+      ],
+      "error": null,
+      "sha": "e3b0c44298fc1c14"
+    },
+    "stop_sequence": {
+      "elapsed_s": 4.761,
+      "text": "1 2 3 4 5 6 7 8 9 10",
+      "stats": {
+        "ttft_ms": 832.7,
+        "prompt_tokens": 39,
+        "cached_prompt_tokens": 0,
+        "prompt_lookup_tokens": 0,
+        "completion_tokens": 21,
+        "decode_tokens_per_s": 5.35,
+        "total_ms": 4758.2,
+        "cancelled": false,
+        "tool_calls": 0,
+        "finish_reason": "stop",
+        "stop_sequence": null
+      },
+      "tool_calls": [],
+      "error": null,
+      "sha": "65e30693f1c92b49"
+    }
+  },
+  "platform": "win32"
+}

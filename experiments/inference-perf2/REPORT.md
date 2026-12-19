@@ -288,12 +288,15 @@ drafts miss; 5 captures nearly all of the gain. Prefix ablation TTFT
 ### 8.3 Transformers compatibility matrix
 
 Validated with a real model (`Qwen/Qwen2.5-0.5B-Instruct`, CPU):
-Transformers **4.57.6** and **5.27.1** (torch 2.16.0+cpu) pass the full
-`validate_cpu.py` suite; **5.24.1** additionally validated on T4 (3B).
-4.45–4.56 were not executed (same API family as 4.57.6 for the used
-surfaces); the enforced floor is ≥4.45 (`validate_transformers_version` at
-load, clear error below it) with the remote installer pinned
-`transformers>=4.45,<6`.
+Transformers **4.45.2**, **4.57.6** and **5.27.1** (torch 2.16.0+cpu) pass
+the full `validate_cpu.py` suite (both ends of the 4.x range, including the
+legacy-tuple cache format returned before 4.47); **5.24.1** additionally
+validated on T4 (3B). The enforced floor ≥4.45 (`validate_transformers_version`
+at load, clear error below it) is therefore evidence-backed, with the remote
+installer pinned `transformers>=4.45,<6`. Final audit also fixed the load
+fallback for 4.45: a `TypeError` retry now drops `attn_implementation` and
+renames `dtype`→`torch_dtype` together (4.45 rejects `dtype=`, and the
+previous either/or retry could resubmit it).
 
 Critical fix found by 4.x validation: the original ≤4 suffix-only feed
 throws `IndexError` inside `generate` on 4.57.6. Full-`input_ids` +
@@ -326,6 +329,15 @@ lookup on/off, stop-sequence handling, sampled completion, cache bounded.
 - Prefix-cache length guard: a cache whose actual sequence length does not
   match the stored token ids (e.g. generation halted mid-prefill) is never
   stored or reused. This closes the partial-cache-after-cancellation hole.
+- Final pre-merge audit additions: the cache is stored only when the
+  generation worker has actually finished (`worker.is_alive()` guard — a
+  timed-out join can no longer publish a late cache), and the single-entry
+  prefix cache is cleared whenever a model is (re)loaded, binding cached
+  state to model identity explicitly on top of the process-lifetime
+  single-model design. Store index audit: holder errors raise before the
+  store call; `outputs=None` stores nothing; interrupted generations are
+  never replayed (no retry path exists in the agent, and this PR does not
+  touch the local control plane where PR #32's recovery lives).
 
 Known limitation: there is still no model-unload/shutdown API, so "shutdown
 during pending work" reduces to process exit; queued requests then die with
