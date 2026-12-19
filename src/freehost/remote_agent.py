@@ -1239,6 +1239,8 @@ def load_model() -> None:
         model.eval()
         _MODEL = model
         _TOKENIZER = tokenizer
+        _PREFIX_CACHE["token_ids"] = []
+        _PREFIX_CACHE["cache"] = None
 
         gpu = None
         total_mb = used_mb = None
@@ -1405,7 +1407,8 @@ def _run_generation_locked(
             completion_tokens = len(
                 _TOKENIZER(raw_text, add_special_tokens=False)["input_ids"]
             )
-        prefix_cache_store(prompt_ids, getattr(outputs, "past_key_values", None))
+        if not worker.is_alive():
+            prefix_cache_store(prompt_ids, getattr(outputs, "past_key_values", None))
         completion_tokens = max(completion_tokens, 0)
         finished = time.perf_counter()
         decode_s = max(finished - (first_token_at or started), 1e-6)
