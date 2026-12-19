@@ -246,6 +246,8 @@ def run_child(variant, phase, rep):
             payload = json.loads(line[len("FREEHOST_CHILD_JSON="):])
     if payload is None:
         payload = {"state": {"status": "child_failed"}, "error_tail": (proc.stderr or proc.stdout)[-2000:]}
+    if phase == "cold":
+        shutil.rmtree(hf_home, ignore_errors=True)
     payload["variant"] = variant
     payload["phase"] = phase
     payload["rep"] = rep
