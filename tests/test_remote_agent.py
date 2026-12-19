@@ -561,7 +561,96 @@ def test_build_load_kwargs_quantized_uses_device_map_without_dtype():
     assert "dtype" not in kwargs8
 
     fp16 = remote_agent.build_load_kwargs("fp16", "float16-dtype")
-    assert fp16 == {"dtype": "float16-dtype", "low_cpu_mem_usage": True}
+    assert fp16 == {
+        "dtype": "float16-dtype",
+        "low_cpu_mem_usage": True,
+        "attn_implementation": "sdpa",
+    }
+
+    fp16_cuda = remote_agent.build_load_kwargs("fp16", "float16-dtype", device="cuda")
+    assert fp16_cuda["device_map"] == {"": "cuda"}
+    assert fp16_cuda["attn_implementation"] == "sdpa"
+    assert kwargs["attn_implementation"] == "sdpa"
+    assert kwargs8["attn_implementation"] == "sdpa"
+
+
+def test_common_prefix_len():
+    assert remote_agent.common_prefix_len([1, 2, 3], [1, 2, 4]) == 2
+    assert remote_agent.common_prefix_len([], [1]) == 0
+    assert remote_agent.common_prefix_len([1, 2], [1, 2]) == 2
+    assert remote_agent.common_prefix_len([1, 2], [3, 4]) == 0
+
+
+class FakeTensor:
+    def __init__(self, shape):
+        self.shape = shape
+
+    def __getitem__(self, key):
+        shape = list(self.shape)
+        shape[2] = key[2].stop
+        return FakeTensor(tuple(shape))
+
+
+class FakeLayer:
+    def __init__(self, length):
+        self.keys = FakeTensor((1, 2, length, 4))
+        self.values = FakeTensor((1, 2, length, 4))
+
+
+class FakeCache:
+    def __init__(self, length):
+        self.layers = [FakeLayer(length), FakeLayer(length)]
+
+
+def test_prefix_cache_store_lookup_crops_and_isolates(monkeypatch):
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MIN_TOKENS", 4)
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MAX_TOKENS", 100)
+    monkeypatch.setattr(remote_agent, "_PREFIX_CACHE", {"token_ids": [], "cache": None})
+    ids = list(range(20))
+    remote_agent.prefix_cache_store(ids, FakeCache(30))
+    assert remote_agent._PREFIX_CACHE["token_ids"] == ids
+    assert remote_agent._PREFIX_CACHE["cache"].layers[0].keys.shape[2] == 20
+
+    hit_ids = list(range(18)) + [999, 1000]
+    hit, cache = remote_agent.prefix_cache_lookup(hit_ids)
+    assert hit == 18
+    assert cache.layers[0].keys.shape[2] == 18
+    cache.layers[0].keys = FakeTensor((1, 2, 1, 4))
+    assert remote_agent._PREFIX_CACHE["cache"].layers[0].keys.shape[2] == 20
+
+    assert remote_agent.prefix_cache_lookup([7, 8, 9, 10, 11]) == (0, None)
+    assert remote_agent.prefix_cache_lookup([1, 2, 3]) == (0, None)
+
+
+def test_prefix_cache_rejects_oversized_and_disabled(monkeypatch):
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MIN_TOKENS", 4)
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_MAX_TOKENS", 10)
+    monkeypatch.setattr(remote_agent, "_PREFIX_CACHE", {"token_ids": [], "cache": None})
+    remote_agent.prefix_cache_store(list(range(50)), FakeCache(50))
+    assert remote_agent._PREFIX_CACHE["cache"] is None
+    remote_agent.prefix_cache_store(list(range(8)), FakeCache(8))
+    assert remote_agent._PREFIX_CACHE["cache"] is not None
+    monkeypatch.setattr(remote_agent, "PREFIX_CACHE_ENABLED", False)
+    assert remote_agent.prefix_cache_lookup(list(range(8))) == (0, None)
+
+
+def test_build_generate_options_prompt_lookup_gating():
+    greedy = remote_agent.build_generate_options(0, None, 5)
+    assert greedy["do_sample"] is False
+    assert greedy["prompt_lookup_num_tokens"] == 5
+    sampled = remote_agent.build_generate_options(0.7, 0.9, 5)
+    assert sampled["do_sample"] is True
+    assert sampled["top_p"] == 0.9
+    off = remote_agent.build_generate_options(None, None, 0)
+    assert "prompt_lookup_num_tokens" not in off
+    assert off["do_sample"] is True
+
+
+def test_crop_cache_legacy_tuple():
+    legacy = ((FakeTensor((1, 2, 9, 4)), FakeTensor((1, 2, 9, 4))),)
+    cropped = remote_agent.crop_cache(legacy, 3)
+    assert cropped[0][0].shape[2] == 3
+    assert cropped[0][1].shape[2] == 3
 
 
 def test_cache_accounting_follows_blob_chains_to_shared_cas(tmp_path):
