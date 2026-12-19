@@ -229,12 +229,23 @@ def main():
     (BENCH_DIR / "child.py").write_text(CHILD_CODE, encoding="utf-8")
     fetch(BASELINE_URL, BENCH_DIR / "baseline" / "remote_agent.py")
     fetch(OPTIMIZED_URL, BENCH_DIR / "optimized" / "remote_agent.py")
+    only = os.environ.get("BENCH_ONLY", "")
     results = {"repo": REPO, "revision": REVISION, "runs": []}
+    existing = BENCH_DIR / "results.json"
+    if only and existing.exists():
+        results = json.loads(existing.read_text())
     for variant in ("baseline", "optimized"):
         hf_home = BENCH_DIR / f"hf-{variant}"
-        if hf_home.exists():
+        if hf_home.exists() and (not only or only == f"{variant}:cold"):
             shutil.rmtree(hf_home)
         for phase in ("cold", "warm"):
+            if only and only != f"{variant}:{phase}":
+                continue
+            results["runs"] = [
+                run
+                for run in results["runs"]
+                if not (run.get("variant") == variant and run.get("phase") == phase)
+            ]
             print(f"running {variant} {phase}", flush=True)
             run = run_child(variant, phase, hf_home)
             state = run.get("state") or {}

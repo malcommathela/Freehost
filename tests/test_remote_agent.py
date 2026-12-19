@@ -646,6 +646,17 @@ def test_build_generate_options_prompt_lookup_gating():
     assert off["do_sample"] is True
 
 
+def test_crop_cache_prefers_layer_slicing_over_crop():
+    class CropRaisingCache(FakeCache):
+        def crop(self, value):
+            raise ValueError(f"positive crop {value} not supported")
+
+    cache = CropRaisingCache(9)
+    cropped = remote_agent.crop_cache(cache, 3)
+    assert cropped.layers[0].keys.shape[2] == 3
+    assert cropped.layers[1].values.shape[2] == 3
+
+
 def test_crop_cache_legacy_tuple():
     legacy = ((FakeTensor((1, 2, 9, 4)), FakeTensor((1, 2, 9, 4))),)
     cropped = remote_agent.crop_cache(legacy, 3)
