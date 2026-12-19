@@ -283,6 +283,7 @@ def main():
     )
     results["runs"].append(run)
     results_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print("FREEHOST2_JSON=" + json.dumps(run))
     print("BENCH2_DONE")
 
 
