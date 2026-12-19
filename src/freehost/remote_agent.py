@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
+import copy
 import hmac
+import inspect
 import json
 import os
 from pathlib import Path
@@ -48,6 +51,15 @@ ALLOW_RESOURCE_OVERRIDE = os.getenv("FREEHOST_ALLOW_RESOURCE_OVERRIDE", "").stri
 MAX_INPUT_TOKENS = int(os.getenv("FREEHOST_MAX_INPUT_TOKENS", "32768"))
 MAX_OUTPUT_TOKENS = int(os.getenv("FREEHOST_MAX_OUTPUT_TOKENS", "2048"))
 DEFAULT_MAX_NEW_TOKENS = 512
+PROMPT_LOOKUP_TOKENS = max(int(os.getenv("FREEHOST_PROMPT_LOOKUP_TOKENS", "5")), 0)
+PREFIX_CACHE_ENABLED = os.getenv("FREEHOST_PREFIX_CACHE", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+PREFIX_CACHE_MIN_TOKENS = int(os.getenv("FREEHOST_PREFIX_CACHE_MIN_TOKENS", "128"))
+PREFIX_CACHE_MAX_TOKENS = int(os.getenv("FREEHOST_PREFIX_CACHE_MAX_TOKENS", "8192"))
 
 STATE: dict[str, Any] = {
     "status": "loading",
@@ -77,6 +89,171 @@ STATE: dict[str, Any] = {
 _MODEL: Any = None
 _TOKENIZER: Any = None
 _LOAD_LOCK = threading.Lock()
+_PREFIX_CACHE: dict[str, Any] = {"token_ids": [], "cache": None}
+
+
+def common_prefix_len(left: list[int], right: list[int]) -> int:
+    length = 0
+    for a, b in zip(left, right):
+        if a != b:
+            break
+        length += 1
+    return length
+
+
+def crop_cache(cache: Any, length: int) -> Any:
+    crop = getattr(cache, "crop", None)
+    if callable(crop):
+        try:
+            current = cache.get_seq_length()
+        except Exception:
+            current = None
+        if current is not None:
+            if current > length:
+                try:
+                    parameters = inspect.signature(crop).parameters
+                except (TypeError, ValueError):
+                    parameters = {}
+                if "tokens_to_remove" in parameters:
+                    crop(length - current)
+                else:
+                    crop(length)
+            return cache
+    layers = getattr(cache, "layers", None)
+    if layers is not None:
+        for layer in layers:
+            keys = getattr(layer, "keys", None)
+            values = getattr(layer, "values", None)
+            if keys is not None:
+                layer.keys = keys[:, :, :length, :]
+            if values is not None:
+                layer.values = values[:, :, :length, :]
+        return cache
+    if isinstance(cache, (tuple, list)):
+        return tuple(
+            (keys[:, :, :length, :], values[:, :, :length, :]) for keys, values in cache
+        )
+    return cache
+
+
+def clone_and_crop_cache(cache: Any, length: int) -> Any:
+    return crop_cache(copy.deepcopy(cache), length)
+
+
+def cache_seq_length(cache: Any) -> int | None:
+    if cache is None:
+        return None
+    get_seq_length = getattr(cache, "get_seq_length", None)
+    if callable(get_seq_length):
+        try:
+            return int(get_seq_length())
+        except Exception:
+            pass
+    layers = getattr(cache, "layers", None)
+    if layers:
+        try:
+            return int(layers[0].keys.shape[2])
+        except Exception:
+            pass
+    if isinstance(cache, (tuple, list)) and cache:
+        try:
+            return int(cache[0][0].shape[2])
+        except Exception:
+            pass
+    return None
+
+
+def prefix_cache_lookup(token_ids: list[int]) -> tuple[int, Any]:
+    if not PREFIX_CACHE_ENABLED or _PREFIX_CACHE["cache"] is None:
+        return 0, None
+    hit = min(
+        common_prefix_len(token_ids, _PREFIX_CACHE["token_ids"]),
+        max(len(token_ids) - 1, 0),
+    )
+    if hit < PREFIX_CACHE_MIN_TOKENS:
+        return 0, None
+    available = cache_seq_length(_PREFIX_CACHE["cache"])
+    if available is not None and available < hit:
+        return 0, None
+    return hit, clone_and_crop_cache(_PREFIX_CACHE["cache"], hit)
+
+
+def prefix_cache_store(token_ids: list[int], cache: Any) -> None:
+    if (
+        not PREFIX_CACHE_ENABLED
+        or cache is None
+        or len(token_ids) < PREFIX_CACHE_MIN_TOKENS
+        or len(token_ids) > PREFIX_CACHE_MAX_TOKENS
+    ):
+        return
+    stored = clone_and_crop_cache(cache, len(token_ids))
+    if cache_seq_length(stored) not in (None, len(token_ids)):
+        return
+    _PREFIX_CACHE["token_ids"] = list(token_ids)
+    _PREFIX_CACHE["cache"] = stored
+
+
+class FairGenerationLock:
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._queue: collections.deque[int] = collections.deque()
+        self._held = False
+        self._next_ticket = 0
+
+    def acquire(self, cancel: threading.Event | None = None) -> bool:
+        with self._condition:
+            ticket = self._next_ticket
+            self._next_ticket += 1
+            self._queue.append(ticket)
+            try:
+                while self._held or not self._queue or self._queue[0] != ticket:
+                    if cancel is not None and cancel.is_set():
+                        return False
+                    self._condition.wait(timeout=0.1)
+                self._held = True
+                return True
+            finally:
+                if ticket in self._queue:
+                    self._queue.remove(ticket)
+                self._condition.notify_all()
+
+    def release(self) -> None:
+        with self._condition:
+            self._held = False
+            self._condition.notify_all()
+
+
+_GENERATION_LOCK = FairGenerationLock()
+
+
+def validate_transformers_version(version: str) -> None:
+    parts = version.split(".")
+    try:
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) > 1 else 0
+    except (ValueError, IndexError):
+        raise ValueError(f"could not parse transformers version '{version}'") from None
+    if (major, minor) < (4, 45):
+        raise ValueError(
+            f"transformers {version} is not supported; FreeHost requires transformers >=4.45 "
+            "for prefix-cache generation semantics"
+        )
+
+
+def build_generate_options(
+    temperature: float | None,
+    top_p: float | None,
+    prompt_lookup_tokens: int,
+) -> dict[str, Any]:
+    resolved = temperature if temperature is not None else 0.7
+    options: dict[str, Any] = {
+        "do_sample": resolved > 0,
+        "temperature": max(resolved, 0.01),
+        "top_p": top_p if top_p is not None else 0.95,
+    }
+    if prompt_lookup_tokens > 0:
+        options["prompt_lookup_num_tokens"] = prompt_lookup_tokens
+    return options
 
 
 class Message(BaseModel):
@@ -815,9 +992,21 @@ def quantization_spec(precision: str, dtype_name: str = "float16") -> dict[str, 
     return {"dtype": dtype_name}
 
 
-def build_load_kwargs(precision: str, dtype: Any, config_cls: Any = None) -> dict[str, Any]:
+def build_load_kwargs(
+    precision: str,
+    dtype: Any,
+    config_cls: Any = None,
+    device: str | None = None,
+) -> dict[str, Any]:
     if precision == "fp16":
-        return {"dtype": dtype, "low_cpu_mem_usage": True}
+        kwargs: dict[str, Any] = {
+            "dtype": dtype,
+            "low_cpu_mem_usage": True,
+            "attn_implementation": "sdpa",
+        }
+        if device is not None:
+            kwargs["device_map"] = {"": device}
+        return kwargs
     if precision == "bnb-4bit":
         spec = quantization_spec(precision, getattr(dtype, "__name__", str(dtype)))
         config_kwargs = {
@@ -831,16 +1020,28 @@ def build_load_kwargs(precision: str, dtype: Any, config_cls: Any = None) -> dic
                 "quantization_config": config_cls(**config_kwargs),
                 "device_map": "auto",
                 "low_cpu_mem_usage": True,
+                "attn_implementation": "sdpa",
             }
-        return {**config_kwargs, "device_map": "auto", "low_cpu_mem_usage": True}
+        return {
+            **config_kwargs,
+            "device_map": "auto",
+            "low_cpu_mem_usage": True,
+            "attn_implementation": "sdpa",
+        }
     if precision == "bnb-8bit":
         if config_cls is not None:
             return {
                 "quantization_config": config_cls(load_in_8bit=True),
                 "device_map": "auto",
                 "low_cpu_mem_usage": True,
+                "attn_implementation": "sdpa",
             }
-        return {"load_in_8bit": True, "device_map": "auto", "low_cpu_mem_usage": True}
+        return {
+            "load_in_8bit": True,
+            "device_map": "auto",
+            "low_cpu_mem_usage": True,
+            "attn_implementation": "sdpa",
+        }
     raise ValueError(f"unsupported quantization '{precision}'")
 
 
@@ -874,14 +1075,42 @@ def validate_quantization(
         )
 
 
+def total_ram_bytes() -> int | None:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MemoryStatusEx()
+            status.dwLength = ctypes.sizeof(MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys) or None
+        except Exception:
+            return None
+    return None
+
+
 def check_resource_env(torch: Any, device: str) -> None:
     problems: list[str] = []
     min_ram = _int_env_or_none("FREEHOST_MIN_RAM_BYTES")
     if min_ram is not None:
-        try:
-            total_ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (AttributeError, OSError, ValueError):
-            total_ram = None
+        total_ram = total_ram_bytes()
         if total_ram is None:
             problems.append("RAM: total RAM could not be measured")
         elif total_ram < min_ram:
@@ -912,7 +1141,10 @@ def load_model() -> None:
     started = time.perf_counter()
     try:
         import torch
+        import transformers
         from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        validate_transformers_version(transformers.__version__)
 
         if torch.cuda.is_available():
             device = "cuda"
@@ -937,13 +1169,31 @@ def load_model() -> None:
         if not ALLOW_RESOURCE_OVERRIDE:
             check_resource_env(torch, device)
         STATE["phase"] = "resolving"
-        revision, artifact_bytes = resolve_model_metadata(MODEL, MODEL_REVISION)
         expected = _int_env_or_none("FREEHOST_EXPECTED_ARTIFACT_BYTES")
-        if artifact_bytes is None:
+        revision: str | None = None
+        artifact_bytes: int | None = None
+        artifact_source: str | None = None
+        pinned_snapshot = (
+            cache_root() / repo_cache_dirname(MODEL) / "snapshots" / MODEL_REVISION
+            if MODEL_REVISION
+            else None
+        )
+        if (
+            MODEL_REVISION
+            and pinned_snapshot is not None
+            and pinned_snapshot.is_dir()
+            and not verify_snapshot(pinned_snapshot)
+        ):
+            revision = MODEL_REVISION
             artifact_bytes = expected
-            artifact_source = "profile-estimate" if expected is not None else None
+            artifact_source = "pinned-cache" if expected is not None else None
         else:
-            artifact_source = "huggingface-metadata"
+            revision, artifact_bytes = resolve_model_metadata(MODEL, MODEL_REVISION)
+            if artifact_bytes is None:
+                artifact_bytes = expected
+                artifact_source = "profile-estimate" if expected is not None else None
+            else:
+                artifact_source = "huggingface-metadata"
         STATE.update(
             revision=revision,
             artifact_bytes=artifact_bytes,
@@ -967,19 +1217,23 @@ def load_model() -> None:
         )
         tokenizer.truncation_side = "left"
         if QUANTIZATION == "fp16":
-            load_kwargs: dict[str, Any] = build_load_kwargs(QUANTIZATION, dtype)
+            load_kwargs: dict[str, Any] = build_load_kwargs(QUANTIZATION, dtype, device=device)
         else:
             from transformers import BitsAndBytesConfig
 
-            load_kwargs = build_load_kwargs(QUANTIZATION, dtype, BitsAndBytesConfig)
+            load_kwargs = build_load_kwargs(QUANTIZATION, dtype, BitsAndBytesConfig, device=device)
         load_kwargs["local_files_only"] = True
         try:
             model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
         except TypeError:
-            if "dtype" not in load_kwargs:
+            if "attn_implementation" in load_kwargs:
+                load_kwargs.pop("attn_implementation")
+                model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
+            elif "dtype" in load_kwargs:
+                load_kwargs["torch_dtype"] = load_kwargs.pop("dtype")
+                model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
+            else:
                 raise
-            load_kwargs["torch_dtype"] = load_kwargs.pop("dtype")
-            model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
         if QUANTIZATION == "fp16":
             model.to(device)
         model.eval()
@@ -1033,6 +1287,20 @@ def _run_generation(
     out: "queue.Queue[tuple[str, Any]]",
     cancel: threading.Event,
 ) -> None:
+    if not _GENERATION_LOCK.acquire(cancel):
+        out.put(("error", "cancelled while waiting for generation lock"))
+        return
+    try:
+        _run_generation_locked(request, out, cancel)
+    finally:
+        _GENERATION_LOCK.release()
+
+
+def _run_generation_locked(
+    request: ChatRequest,
+    out: "queue.Queue[tuple[str, Any]]",
+    cancel: threading.Event,
+) -> None:
     try:
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
@@ -1059,19 +1327,24 @@ def _run_generation(
             _TOKENIZER, skip_prompt=True, skip_special_tokens=True, timeout=600.0
         )
         max_new_tokens = output_token_budget(request)
-        check_context_budget(
-            int(inputs["input_ids"].shape[1]), max_new_tokens, MAX_INPUT_TOKENS
-        )
-        temperature = request.temperature if request.temperature is not None else 0.7
+        prompt_tokens = int(inputs["input_ids"].shape[1])
+        check_context_budget(prompt_tokens, max_new_tokens, MAX_INPUT_TOKENS)
+        prompt_ids = inputs["input_ids"][0].tolist()
+        cached_tokens, past_key_values = prefix_cache_lookup(prompt_ids)
+        lookup_tokens = PROMPT_LOOKUP_TOKENS if past_key_values is None else 0
+        if past_key_values is not None:
+            generate_inputs: dict[str, Any] = {**inputs, "past_key_values": past_key_values}
+        else:
+            generate_inputs = dict(inputs)
         generate_kwargs: dict[str, Any] = {
-            **inputs,
+            **generate_inputs,
             "streamer": streamer,
             "max_new_tokens": max_new_tokens,
-            "do_sample": temperature > 0,
-            "temperature": max(temperature, 0.01),
-            "top_p": request.top_p if request.top_p is not None else 0.95,
+            **build_generate_options(request.temperature, request.top_p, lookup_tokens),
             "repetition_penalty": 1.05,
             "pad_token_id": _TOKENIZER.eos_token_id,
+            "use_cache": True,
+            "return_dict_in_generate": True,
             "stopping_criteria": StoppingCriteriaList([StopGeneration()]),
         }
         holder: dict[str, Any] = {}
@@ -1125,13 +1398,14 @@ def _run_generation(
         calls = apply_tool_policy(parser.calls, choice_mode, named_tool)
 
         outputs = holder.get("outputs")
-        prompt_tokens = int(inputs["input_ids"].shape[1])
-        if outputs is not None:
-            completion_tokens = int(outputs.shape[1]) - prompt_tokens
+        sequences = getattr(outputs, "sequences", outputs)
+        if sequences is not None:
+            completion_tokens = int(sequences.shape[1]) - prompt_tokens
         else:
             completion_tokens = len(
                 _TOKENIZER(raw_text, add_special_tokens=False)["input_ids"]
             )
+        prefix_cache_store(prompt_ids, getattr(outputs, "past_key_values", None))
         completion_tokens = max(completion_tokens, 0)
         finished = time.perf_counter()
         decode_s = max(finished - (first_token_at or started), 1e-6)
@@ -1144,6 +1418,8 @@ def _run_generation(
         stats = {
             "ttft_ms": round(((first_token_at or finished) - started) * 1000, 1),
             "prompt_tokens": prompt_tokens,
+            "cached_prompt_tokens": cached_tokens,
+            "prompt_lookup_tokens": lookup_tokens,
             "completion_tokens": completion_tokens,
             "decode_tokens_per_s": round(completion_tokens / decode_s, 2),
             "total_ms": round((finished - started) * 1000, 1),
