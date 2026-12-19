@@ -1226,14 +1226,13 @@ def load_model() -> None:
         try:
             model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
         except TypeError:
-            if "attn_implementation" in load_kwargs:
-                load_kwargs.pop("attn_implementation")
-                model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
-            elif "dtype" in load_kwargs:
-                load_kwargs["torch_dtype"] = load_kwargs.pop("dtype")
-                model = AutoModelForCausalLM.from_pretrained(str(snapshot), **load_kwargs)
-            else:
+            retry_kwargs = dict(load_kwargs)
+            retry_kwargs.pop("attn_implementation", None)
+            if "dtype" in retry_kwargs:
+                retry_kwargs["torch_dtype"] = retry_kwargs.pop("dtype")
+            if retry_kwargs == load_kwargs:
                 raise
+            model = AutoModelForCausalLM.from_pretrained(str(snapshot), **retry_kwargs)
         if QUANTIZATION == "fp16":
             model.to(device)
         model.eval()

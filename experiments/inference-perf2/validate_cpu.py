@@ -91,7 +91,10 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(MODEL_ID, dtype=torch.float32)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(MODEL_ID, dtype=torch.float32)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(MODEL_ID, torch_dtype=torch.float32)
     model.eval()
     remote_agent.PREFIX_CACHE_MIN_TOKENS = 32
     system = {"role": "system", "content": ("Repository instructions: be concise and exact. " * 60)}
