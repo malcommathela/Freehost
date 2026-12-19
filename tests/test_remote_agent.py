@@ -646,15 +646,36 @@ def test_build_generate_options_prompt_lookup_gating():
     assert off["do_sample"] is True
 
 
-def test_crop_cache_prefers_layer_slicing_over_crop():
-    class CropRaisingCache(FakeCache):
-        def crop(self, value):
-            raise ValueError(f"positive crop {value} not supported")
+def test_crop_cache_uses_tokens_to_remove_semantics():
+    class NewCropCache(FakeCache):
+        def __init__(self, length):
+            super().__init__(length)
+            self.calls = []
 
-    cache = CropRaisingCache(9)
-    cropped = remote_agent.crop_cache(cache, 3)
-    assert cropped.layers[0].keys.shape[2] == 3
-    assert cropped.layers[1].values.shape[2] == 3
+        def crop(self, tokens_to_remove):
+            self.calls.append(tokens_to_remove)
+
+        def get_seq_length(self):
+            return 9
+
+    cache = NewCropCache(9)
+    remote_agent.crop_cache(cache, 3)
+    assert cache.calls == [-6]
+
+    class OldCropCache(FakeCache):
+        def __init__(self, length):
+            super().__init__(length)
+            self.calls = []
+
+        def crop(self, max_length):
+            self.calls.append(max_length)
+
+        def get_seq_length(self):
+            return 9
+
+    cache = OldCropCache(9)
+    remote_agent.crop_cache(cache, 3)
+    assert cache.calls == [3]
 
 
 def test_crop_cache_legacy_tuple():

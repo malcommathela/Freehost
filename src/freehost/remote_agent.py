@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import copy
 import hmac
+import inspect
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,23 @@ def common_prefix_len(left: list[int], right: list[int]) -> int:
 
 
 def crop_cache(cache: Any, length: int) -> Any:
+    crop = getattr(cache, "crop", None)
+    if callable(crop):
+        try:
+            current = cache.get_seq_length()
+        except Exception:
+            current = None
+        if current is not None:
+            if current > length:
+                try:
+                    parameters = inspect.signature(crop).parameters
+                except (TypeError, ValueError):
+                    parameters = {}
+                if "tokens_to_remove" in parameters:
+                    crop(length - current)
+                else:
+                    crop(length)
+            return cache
     layers = getattr(cache, "layers", None)
     if layers is not None:
         for layer in layers:
@@ -115,15 +133,6 @@ def crop_cache(cache: Any, length: int) -> Any:
         return tuple(
             (keys[:, :, :length, :], values[:, :, :length, :]) for keys, values in cache
         )
-    crop = getattr(cache, "crop", None)
-    if callable(crop):
-        get_seq_length = getattr(cache, "get_seq_length", None)
-        current = get_seq_length() if callable(get_seq_length) else None
-        if current is not None:
-            if current > length:
-                crop(length - current)
-            return cache
-        crop(length)
     return cache
 
 
