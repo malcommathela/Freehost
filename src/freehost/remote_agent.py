@@ -623,10 +623,25 @@ def _int_env_or_none(name: str) -> int | None:
 
 
 def redact(text: str) -> str:
-    text = re.sub(r"(?i)(bearer\s+)\S+", r"\1<redacted>", text)
-    text = re.sub(r"(?i)(token|api[-_]?key|authorization|password)=([^&\s]+)", r"\1=<redacted>", text)
-    text = re.sub(r"(?i)(token|api[-_]?key|password)\"?\s*[:=]\s*\"[^\"]*\"", r'\1="<redacted>"', text)
-    return text.strip()
+    result = str(text or "")
+    if len(TOKEN) >= 8:
+        result = result.replace(TOKEN, "<redacted>")
+    result = re.sub(r"(?i)(bearer\s+)\S+", r"\1<redacted>", result)
+    result = re.sub(
+        r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s\"',}]+", r"\1<redacted>", result
+    )
+    result = re.sub(
+        r"(?i)\b((?:token|api[-_]?key|apikey|password|passwd|secret|code|state|inference[-_]?token|freehost_(?:inference_token|api_key))\b\s*[\"']?\s*[:=]\s*[\"']?)[^\s\"',}&]+",
+        r"\1<redacted>",
+        result,
+    )
+    result = re.sub(
+        r"(?i)(\"(?:token|api[-_]?key|apikey|password|secret|inference_token)\"\s*:\s*\")[^\"]*\"",
+        r'\1<redacted>"',
+        result,
+    )
+    result = re.sub(r"\bhf_[A-Za-z0-9]{8,}\b|\bsk-[A-Za-z0-9_-]{8,}\b|\bgh[op]_[A-Za-z0-9]{8,}\b", "<redacted>", result)
+    return result.strip()
 
 
 def cache_root() -> Path:

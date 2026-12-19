@@ -49,9 +49,9 @@ echo FREEHOST_HW_END
 
 
 def redact(text: str) -> str:
-    text = re.sub(r"(?i)(token|code|state|key)=([^&\s]+)", r"\1=<redacted>", text)
-    text = re.sub(r"(?i)(authorization:\s*bearer\s+)\S+", r"\1<redacted>", text)
-    return text.strip()
+    from .errors import redact_secret
+
+    return redact_secret(text)
 
 
 @dataclass(frozen=True)
@@ -269,6 +269,10 @@ class ColabCLI:
     ) -> CommandResult:
         descriptor, path = tempfile.mkstemp(prefix="freehost-exec-", suffix=".py")
         try:
+            try:
+                os.fchmod(descriptor, 0o600)
+            except (AttributeError, OSError):
+                pass
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(code)
             result = self._run(

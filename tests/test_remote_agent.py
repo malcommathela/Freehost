@@ -501,6 +501,12 @@ def test_redact_strips_tokens_and_bearer_values():
     assert "abc123" not in redacted
     assert "hunter2" not in redacted
     assert "<redacted>" in redacted
+    extra = remote_agent.redact(
+        "hf_AbCdEfGh12345678 FREEHOST_INFERENCE_TOKEN=topsecretvalue "
+        '"password": "p4ssvalue"'
+    )
+    for leaked in ("hf_AbCdEfGh12345678", "topsecretvalue", "p4ssvalue"):
+        assert leaked not in extra
 
 
 def test_check_resource_env_rejects_insufficient_ram_and_vram(monkeypatch):
