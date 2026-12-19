@@ -1,0 +1,251 @@
+# Inference Performance 2.0 — Colibrì research, benchmarks, and implementation
+
+Issue: #33. Branch: `feat/inference-performance-2`. PR #32 (Reliability 2.0) untouched.
+Base: `main` at `4e76c88` (FreeHost v0.2.1).
+
+## 1. Existing runtime audit (main)
+
+FreeHost has two processes. The local control plane (`src/freehost/`) allocates a
+Colab session, uploads `src/freehost/remote_agent.py`, forwards a port over SSH,
+and proxies OpenAI/Anthropic requests. The remote agent is a standalone FastAPI
+app (no local package imports) that loads one Hugging Face model with
+Transformers (`AutoModelForCausalLM`), optionally bitsandbytes-quantized
+(`FREEHOST_QUANTIZATION=fp16|bnb-4bit|bnb-8bit`), and serves
+`/v1/chat/completions` (streaming and non-streaming) plus `/v1/messages` via the
+local proxy.
+
+Generation path on `main` (before this branch):
+
+- One `threading.Thread` per request calling `_MODEL.generate(...)` with a
+  `TextIteratorStreamer`; no lock serializing access to the shared model.
+- Full prompt is tokenized and prefilled on every request. No KV-prefix reuse,
+  even though coding harnesses resend the same system prompt and a growing
+  conversation every turn.
+- No speculative/prompt-lookup decoding; plain autoregressive decode.
+- FP16 load: `from_pretrained(dtype=..., low_cpu_mem_usage=True)` loads weights
+  on CPU, then `model.to(device)` copies them to the GPU (a second full-model
+  copy and extra peak RAM). No explicit `attn_implementation`, so the library
+  default applies.
+- Every load, warm or cold, calls `HfApi.model_info` to resolve the revision
+  (a network round trip) even when profiles pin an immutable revision and the
+  snapshot is already cached locally.
+- `temperature`/`top_p` are passed to `generate` with `do_sample = temperature > 0`;
+  a custom `StoppingCriteria` implements cancellation and text-stop halting;
+  `StreamFilter` post-processes streamed text for stop sequences and tool calls.
+- Stats already emitted per generation (`ttft_ms`, `decode_tokens_per_s`,
+  `prompt_tokens`, `completion_tokens`) in the `freehost` response field —
+  reused, and extended additively, by this branch.
+
+Historical T4 baselines (2026-12-12, `experiments/issue16/REPORT.md`, retained
+as reference, not used as current numbers):
+
+| Configuration | Cold load | Warm load | Peak VRAM |
+|---|---:|---:|---:|
+| Qwen2.5-1.5B FP16 | 52.72 s | 10.68 s | 3.11 GB |
+| Qwen2.5-3B FP16 | 82.87 s | 31.09 s | 6.32 GB |
+| Qwen2.5-3B BNB-4bit | 248.01 s | 22.40 s | 2.14 GB |
+
+Local test baseline on this branch's base (`main`): 207 passed, 4 skipped,
+1 pre-existing failure (`test_check_resource_env_rejects_insufficient_ram_and_vram`
+fails on Windows because `os.sysconf` is unavailable; it passes on Linux).
+
+## 2. Colibrì investigation
+
+Upstream: `JustVugg/colibri`, checked 2026-12-19. Latest release v2.4.0
+(2026-12-06). Pure C engine, one file per model family, CPU/Vulkan/CUDA/Metal
+backends, Apache-2.0. Its stated purpose is running frontier **MoE** models
+(GLM-5.2 744B, DeepSeek V4, Qwen3.6/3.8 MoE, Kimi K3, MiMo, Mistral-Large-4,
+OLMoE) by placing experts across VRAM/RAM/NVMe and streaming cold experts from
+disk. No engine exists for dense Qwen2.5-1.5B/3B, Qwen2.5-Coder-3B, or
+Qwen3-4B-Instruct-2507 — FreeHost's entire supported catalogue. The smallest
+chat models in Colibrì's catalogue are 26B-class MoE/hybrids with 8–23 GB
+downloads, versus FreeHost's 3–8 GB dense artifacts and a 15 GB T4. Adopting
+Colibrì as a backend would mean changing the model catalogue, not just the
+engine, and would re-introduce exactly the remote/disk expert paging that the
+earlier FreeHost experiment (#14, `exp/issue14-colibri`) measured as a loss due
+to metadata discovery and network I/O overhead. That approach was not repeated.
+
+Technique-by-technique verdicts (sources: upstream `docs/speculative.md`,
+`docs/api.md`, README model tables and benchmark tables):
+
+| # | Technique | Applies to FreeHost? | T4? | Verdict |
+|---|---|---|---|---|
+| 1 | Native MTP speculative decoding | No MTP head exists in Qwen2.5-1.5B/3B or Qwen3-4B-2507 checkpoints; Colibrì's heads belong to Qwen3.6/3.8, GLM-5.2, DeepSeek V4.1 checkpoints that Colibrì converts. HF draft-model (`assistant_model`) needs a compatible draft checkpoint and extra VRAM on a 15 GB card already holding a 6.3 GB FP16 model. | n/a | **Rejected** — no compatible head/draft for supported profiles; would require new models and unproven draft quality on T4. |
+| 2 | Prompt-lookup speculation | Yes. Lossless n-gram drafting from the prompt/history itself; works with stock Transformers `generate(prompt_lookup_num_tokens=...)` on dense Qwen2.5. Colibrì measures +6–7% on code edits, ~0% (gated off) on free chat, byte-identical output. | Yes, pure generate-time feature | **Implemented** — `FREEHOST_PROMPT_LOOKUP_TOKENS` (default 5). |
+| 3 | CPU/GPU execution overlap | Colibrì overlaps expert disk reads with compute. FreeHost's profile fits entirely in VRAM; there is no per-token disk read to overlap. HF generate already keeps the decode loop on-device between Python steps. | n/a | **Not applicable** to resident dense models. |
+| 4 | GPU-resident execution / sync reduction | Partially. Colibrì's CUDA chain is a bespoke kernel stack for its MoE engines. For HF, the transferable part is: explicit SDPA attention (no eager fallback), direct-to-device weight load (no CPU staging copy), and serialized generation (no thread races on one model). | Yes (SDPA is the right backend for sm75; FlashAttention-2 requires sm80+) | **Implemented** the HF-level equivalents; bespoke CUDA chains rejected (no compatible engine). |
+| 5 | KV-cache reuse / prefix caching | Yes — highest-value transferable idea. Colibrì parks/resumes conversation KV (`COLI_PARK`: 86 s → 4.9 s on a 14,810-token second turn in their measurement) and reuses prompt prefixes. Coding harnesses resend identical prefixes every turn. | Yes | **Implemented** — single-entry exact-token-prefix KV cache in the remote agent (see §4). |
+| 6 | Memory allocation & quantisation | Already present (bitsandbytes profiles, bounded HF cache). Colibrì's int4 containers/ANS expert compression target disk-streamed MoE experts; not applicable to resident dense weights. | n/a | **No change** — existing profiles kept. Note BNB-4bit remains ~2× slower decode than FP16 on T4 (issue16 measurements); no evidence to change defaults. |
+| 7 | Efficient attention & prefill | SDPA explicit (above). Chunked prefill / paged attention are serving-stack features (vLLM-style) not available in the current HF `generate` path without replacing the backend. Prefix reuse (5) attacks the same prefill cost for repeated prefixes. | SDPA yes | **Implemented** SDPA + prefix reuse; paged continuous batching rejected as backend replacement without evidence (see 8). |
+| 8 | Batching / concurrent scheduling | Colibrì `serve --kv-slots` decodes multiple conversations together. HF `generate` has no cross-request batching in this code path; naive concurrent threads race on one model (current `main` behaviour). Transformers ≥5 ships continuous batching, but adopting it rewires streaming/cancellation/tool parsing around a new manager — a backend replacement, contrary to evidence-first scope. | Contention is real on T4 | **Partially implemented** — FIFO generation lock (correctness + predictable scheduling). Continuous batching recorded as future work requiring its own T4 A/B. |
+| 9 | Model loading & warm-start | Colibrì irrelevant. Measured local waste: CPU-staged FP16 load and a metadata API call on every warm start despite pinned revisions. | Yes | **Implemented** — `device_map={"": device}` direct load; pinned+verified snapshot skips `model_info`. |
+
+Colibrì as an optional backend was therefore **not** adopted: zero supported
+models overlap with FreeHost's catalogue, and its core mechanism (expert
+paging) is the previously measured failure mode. Its prompt-lookup and
+prefix-reuse ideas were adopted through stock Transformers instead.
+
+## 3. Benchmark methodology
+
+Harness: `experiments/inference-perf2/run_t4_bench.py` (VM-side driver) —
+executes on the Colab VM via `colab exec`, fetches `remote_agent.py` twice
+(baseline from `main`, optimized from this branch), and for each variant runs
+two fresh child processes (cold = wiped HF cache dir, warm = same cache dir)
+against the identical pinned model `Qwen/Qwen2.5-3B-Instruct@aa8e7253`,
+FP16, temperature 0 (determinism check via output SHA), measuring:
+
+- model load time (`model_load_s`, `download_s`, `cache_hit`, artifact source)
+- per-generation TTFT, decode tok/s, prompt/completion tokens, elapsed
+- long-prefix (12,000-char system prompt) first vs exact-repeat vs followup
+- repeat-code prompt (prompt-lookup favouring workload)
+- tool-call correctness, sampled-temperature completion
+- 4-way concurrent generation wall time and per-request correctness
+- peak VRAM (`torch.cuda.max_memory_allocated`) and peak RSS
+
+`experiments/inference-perf2/bench.py` is the HTTP-level equivalent for use
+against a tunnelled `freehost serve` (same scenarios through the real API).
+
+## 4. Optimisations implemented
+
+All in `src/freehost/remote_agent.py`; APIs, streaming, cancellation, tool
+parsing and lifecycle behaviour unchanged. New stats fields are additive
+(`cached_prompt_tokens`, `prompt_lookup_tokens`).
+
+1. **Prompt-lookup decoding** (`perf(runtime)`): `prompt_lookup_num_tokens=5`
+   by default (`FREEHOST_PROMPT_LOOKUP_TOKENS=0` disables). Drafts are verified
+   by the target model inside `generate`, so greedy output is identical;
+   sampled decoding remains lossless assisted generation. Disabled on
+   prefix-cache hits, where HF's candidate generator only sees the suffix
+   token ids (correctness over marginal speed).
+2. **SDPA attention**: `attn_implementation="sdpa"` on all load paths, with a
+   `TypeError` fallback for older Transformers. (FlashAttention genuinely does
+   not support T4's sm75.)
+3. **Direct-to-device FP16 load**: `device_map={"": device}` +
+   `low_cpu_mem_usage` — weights no longer staged through CPU then copied.
+4. **Warm-start metadata skip**: when the revision is pinned and the local
+   snapshot verifies, `load_model` skips the `HfApi.model_info` round trip
+   (`artifact_bytes_source="pinned-cache"`); any doubt falls back to metadata.
+5. **Generation lock**: `_run_generation` calls are serialized FIFO. Previously
+   concurrent requests raced `generate` on one shared model from multiple
+   threads. This is a correctness/scheduling fix; the lock also makes prefix
+   cache store/reuse race-free.
+6. **Prefix KV reuse** (`perf(cache)`): after each generation the agent keeps
+   one entry — the exact prompt token ids plus a GPU clone of the KV cache
+   cropped to the prompt length (bounded: ≥128 and ≤8192 tokens,
+   `FREEHOST_PREFIX_CACHE*` knobs). The next request computes the exact common
+   token prefix; if ≥128 tokens match, generation receives
+   `past_key_values=<cloned, cropped cache>` and only the suffix tokens, so
+   prefill cost for the shared prefix is skipped. Isolation is by exact token
+   equality: different conversations share nothing unless their rendered
+   prompts genuinely share a token prefix (the common system prompt), and the
+   cache is cloned before reuse so generation never mutates the stored entry.
+   Works across the Transformers ≥4.45,<6 range installed remotely
+   (`DynamicCache.crop` when present, layer-slicing and legacy-tuple fallbacks
+   otherwise).
+
+Rejected: MTP/draft-model speculation (no compatible head/checkpoint),
+Colibrì backend (no overlapping models; expert paging previously measured as
+a loss), continuous batching (backend rewrite; needs its own A/B), `torch.compile`
+(cold-compile cost on an ephemeral Colab VM eats the win for short sessions),
+CUDA graphs (same), remote weight paging (explicitly excluded by the brief).
+
+## 5. T4 results (measured 2026-12-19, real hardware)
+
+Hardware: Google Colab Tesla T4 (15,360 MiB shown as 14,912 MiB usable),
+session `freehost-perf2` allocated via `google-colab-cli` in WSL Ubuntu and
+stopped after the run. Python 3.13.18, torch 2.14.1+cu130, Transformers
+5.24.1, huggingface_hub 1.33.0, CUDA 13.0, compute capability 7.5.
+Model: `Qwen/Qwen2.5-3B-Instruct@aa8e72537993ba99e69dfaafa59ed015b17504d1`,
+FP16, temperature 0, identical pinned prompts for both variants; baseline =
+`main` agent, optimized = this branch's agent fetched from the branch tip.
+Full machine-readable data: `t4-results.json` (from `run_t4_bench.py`).
+Single run per cell (n=1); short-output decode rates are indicative only.
+
+### Load and memory
+
+| Metric | Baseline | Optimized | Delta |
+|---|---:|---:|---:|
+| Cold load (incl. 6.18 GB download) | 260.21 s (download 221.53 s) | 251.70 s (download 227.27 s) | −3.3% total; non-download load 38.68 s → 24.43 s (−36.8%) |
+| Warm load (cache hit) | 34.71 s | 12.63 s | **−63.6%** |
+| Peak VRAM | 6.59 GB | 6.46 GB | −2.0% |
+| Peak RSS (warm) | 10.05 GB | 7.25 GB | **−27.9%** (no CPU staging copy) |
+| Peak RSS (cold) | 9.88 GB | 6.43 GB | −34.9% |
+
+Warm-load win decomposes into the pinned-cache metadata skip
+(`artifact_bytes_source="pinned-cache"`, `download_s=0.0`) and direct-to-GPU
+`from_pretrained` (no CPU copy then `.to(device)`).
+
+### Generation (warm phase)
+
+| Scenario | Baseline | Optimized | Delta |
+|---|---:|---:|---:|
+| Long prefix (2,319 tok) first TTFT | 668 ms | 695 ms | ~equal (first prefill) |
+| Long prefix exact-repeat TTFT | 671 ms | **60 ms** | **−91%** (2,318 tok served from prefix KV cache) |
+| Long-prefix decode (prompt lookup on) | 24.0 tok/s | 46.2 tok/s | +92% (output echoes prompt phrasing; workload-specific) |
+| Repeat-code decode | 24.3 tok/s | 33.6 tok/s | +38% (prompt lookup) |
+| Short coding decode (12 tok; noisy) | 23.8 tok/s | 30.4 tok/s | +28% indicative |
+| 4 concurrent short gens, wall | 2.71 s | 1.59 s | −41% (serialized lock vs thread thrash) |
+
+Correctness: greedy output SHA-256 prefixes are **identical between baseline
+and optimized for every scenario in both phases** (coding, long-prefix,
+repeat-code, tool-use, sampled-arithmetic). Tool call still emitted
+(`get_weather`, 1 call). Sampled generation completes normally with prompt
+lookup enabled. No output-quality trade-off was measured.
+
+### Bugs found by the T4 run (fixed before these numbers)
+
+1. Transformers 5.x `DynamicCache.crop()` takes `tokens_to_remove`
+   (negative), not a positive target length — first optimized run failed on
+   the long-prefix repeat. Fixed by detecting the `crop` signature.
+2. Manually slicing cache layer tensors desyncs 5.x cache metadata
+   (`cannot reshape tensor of 0 elements ... [1, 0, -1, 128]`). Fixed by
+   using `crop()` itself on a deep copy.
+3. Transformers 5.x `generate(past_key_values=...)` expects the **full**
+   `input_ids` (it slices internally); suffix-only ids fail with the same
+   reshape error. Fixed with `cache_feed_tokens`: ≥5 → full ids, ≤4 → suffix
+   ids (the documented ≤4 pattern). Verified on the VM that full-ids+cache
+   output is token-identical to no-cache generation.
+
+These were caught only because the benchmark executed the prefix-cache path
+on real hardware with the real library version — the unit tests use fakes
+and cannot catch API-semantics changes. Residual risk: the ≤4 suffix path is
+covered by unit tests of the selection logic but was not re-run on T4 (the
+remote environment installs latest `<6`, i.e. 5.x).
+
+## 6. Limitations and risks
+
+- Prefix cache is single-entry (last prompt). Multi-conversation workloads
+  still benefit whenever turns arrive consecutively per conversation, and the
+  common harness case (one active coding session) is the target. A bounded
+  multi-entry/radix cache is future work.
+- Prompt lookup gives ~0% on free-form chat by design (drafts rarely match);
+  gains concentrate on code/repetitive output, matching Colibrì's measurements.
+- All speedups above are generation-path only; cold download time (network)
+  is unchanged and dominates first-ever cold start.
+- n=1 per cell on T4; run-to-run variance (especially download and short
+  decode rates) exceeds some deltas. The load, RSS, TTFT-repeat, and
+  hash-equality results are large relative to that variance.
+- The Transformers ≤4 prefix-cache feeding path (suffix ids) is unit-tested
+  for selection logic only; the ≥5 path is T4-validated. Remote installs pin
+  `transformers>=4.45,<6` unpinned-upper, so Colab gets the validated 5.x line.
+
+## 7. Commits
+
+- `b57a532` test(perf): add reproducible inference benchmark harness
+- `e5f6f31` perf(runtime): prompt-lookup decoding, SDPA direct-to-GPU load, generation lock (includes prefix KV cache)
+- `cb431e1` test(e2e): cover prefix cache, prompt lookup and load kwargs
+- `e4e14d5` fix(runtime): slice KV cache layers instead of crop() for prefix reuse
+- `19d424f` fix(runtime): handle Transformers 5.x cache crop semantics
+- `5036a61` fix(runtime): feed full ids with past cache on Transformers 5.x
+- final commit: this report + `t4-results.json`
+
+Tests: 214 passed, 4 skipped, 1 pre-existing Windows-only failure
+(`test_check_resource_env_rejects_insufficient_ram_and_vram`, also failing on
+unmodified `main` in this environment). New tests extend
+`tests/test_remote_agent.py` (prefix cache store/lookup/isolation, crop
+semantics for both API generations, legacy tuple crop, load kwargs,
+generate-options gating, cache-feed selection by major version).
+
+Cleanup: Colab session `freehost-perf2` stopped after benchmarking; no
+tunnels or VM processes left running by this work (the VM is ephemeral);
+local background installer processes terminated.
