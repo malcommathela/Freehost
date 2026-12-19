@@ -634,10 +634,16 @@ def test_prefix_cache_rejects_oversized_and_disabled(monkeypatch):
     assert remote_agent.prefix_cache_lookup(list(range(8))) == (0, None)
 
 
-def test_cache_feed_tokens_by_transformers_major():
-    assert remote_agent.cache_feed_tokens(100, 0, 5) == 100
-    assert remote_agent.cache_feed_tokens(100, 40, 5) == 100
-    assert remote_agent.cache_feed_tokens(100, 40, 4) == 60
+def test_validate_transformers_version_floor():
+    import pytest
+
+    remote_agent.validate_transformers_version("4.45.0")
+    remote_agent.validate_transformers_version("4.57.6")
+    remote_agent.validate_transformers_version("5.27.1")
+    with pytest.raises(ValueError, match="not supported"):
+        remote_agent.validate_transformers_version("4.44.2")
+    with pytest.raises(ValueError, match="not supported"):
+        remote_agent.validate_transformers_version("3.9.0")
 
 
 def test_build_generate_options_prompt_lookup_gating():

@@ -226,12 +226,18 @@ class FairGenerationLock:
 _GENERATION_LOCK = FairGenerationLock()
 
 
-def cache_feed_tokens(prompt_tokens: int, cached_tokens: int, transformers_major: int) -> int:
-    if cached_tokens <= 0:
-        return prompt_tokens
-    if transformers_major >= 5:
-        return prompt_tokens
-    return prompt_tokens - cached_tokens
+def validate_transformers_version(version: str) -> None:
+    parts = version.split(".")
+    try:
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) > 1 else 0
+    except (ValueError, IndexError):
+        raise ValueError(f"could not parse transformers version '{version}'") from None
+    if (major, minor) < (4, 45):
+        raise ValueError(
+            f"transformers {version} is not supported; FreeHost requires transformers >=4.45 "
+            "for prefix-cache generation semantics"
+        )
 
 
 def build_generate_options(
@@ -1135,7 +1141,10 @@ def load_model() -> None:
     started = time.perf_counter()
     try:
         import torch
+        import transformers
         from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        validate_transformers_version(transformers.__version__)
 
         if torch.cuda.is_available():
             device = "cuda"
@@ -1323,19 +1332,8 @@ def _run_generation_locked(
         prompt_ids = inputs["input_ids"][0].tolist()
         cached_tokens, past_key_values = prefix_cache_lookup(prompt_ids)
         lookup_tokens = PROMPT_LOOKUP_TOKENS if past_key_values is None else 0
-        import transformers
-
-        transformers_major = int(transformers.__version__.split(".")[0])
-        fed_tokens = cache_feed_tokens(prompt_tokens, cached_tokens, transformers_major)
-        if past_key_values is not None and fed_tokens < prompt_tokens:
-            generate_inputs: dict[str, Any] = {
-                "input_ids": torch.tensor(
-                    [prompt_ids[cached_tokens:]], device=inputs["input_ids"].device
-                ),
-                "past_key_values": past_key_values,
-            }
-        elif past_key_values is not None:
-            generate_inputs = {**inputs, "past_key_values": past_key_values}
+        if past_key_values is not None:
+            generate_inputs: dict[str, Any] = {**inputs, "past_key_values": past_key_values}
         else:
             generate_inputs = dict(inputs)
         generate_kwargs: dict[str, Any] = {
@@ -1402,7 +1400,7 @@ def _run_generation_locked(
         outputs = holder.get("outputs")
         sequences = getattr(outputs, "sequences", outputs)
         if sequences is not None:
-            completion_tokens = int(sequences.shape[1]) - fed_tokens
+            completion_tokens = int(sequences.shape[1]) - prompt_tokens
         else:
             completion_tokens = len(
                 _TOKENIZER(raw_text, add_special_tokens=False)["input_ids"]
