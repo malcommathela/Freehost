@@ -229,6 +229,107 @@ remote environment installs latest `<6`, i.e. 5.x).
   for selection logic only; the ≥5 path is T4-validated. Remote installs pin
   `transformers>=4.45,<6` unpinned-upper, so Colab gets the validated 5.x line.
 
+## 8. Validation addendum — repeated benchmarks, compatibility, hardening (2026-12-19)
+
+Section 5 above is the preliminary single-run measurement. This addendum
+supersedes it where they differ. Machine-readable data:
+`results2.json` (20 T4 runs), `summary2.json` (statistics),
+`cpu-validation-4.57.6.json`, `cpu-validation-5.27.1.json`.
+
+### 8.1 Repeated T4 benchmarks (n=5 loads per cell, alternating order)
+
+Sessions `freehost-perf2-r2` (died mid-campaign; detailed data was VM-local
+and lost — only load lines survived in the local log) then
+`freehost-perf2-r3` (complete; per-rep JSON streamed to the local log).
+Method: `run_t4_bench2.py`; fresh child process per rep; 1 warmup generation
+excluded; 5 generation reps per scenario inside each warm child (n=25 per
+scenario); variant order alternated per rep. Warm rep0 in each variant
+downloaded into a fresh cache during its load, so warm-load statistics are
+reported both including rep0 (n=5) and excluding it (n=4).
+
+Loads (seconds; median / mean / stdev / range):
+
+| Cell | Baseline | Optimized |
+|---|---|---|
+| warm (n=5) | 35.6 / 57.1 / 49.3 / 33.5–145.3 | 23.7 / 34.9 / 35.8 / 13.3–98.3 |
+| warm excl. rep0 (n=4) | 34.7 / 35.1 / 1.8 / 33.5–37.5 | 19.5 / 19.1 / 5.3 / 13.3–23.9 |
+| cold total (n=5) | 96.3 / 126.2 / 61.6 / 79.4–231.9 | 134.2 / 179.2 / 90.5 / 96.9–299.9 |
+| cold non-download (n=5) | 32.9 median | 29.2 median |
+
+Warm load improves −43.8% (excl.-rep0 medians) / −33.3% (incl. rep0). Cold
+totals are dominated by download-network variance (optimized draws happened
+to be slower); the non-download portion improves −11.4%. The preliminary
+−63.6% single-run warm figure did not hold up — reported here honestly.
+
+Memory (medians): peak RSS warm 8.41 GB → 7.26 GB (−13.7%), cold
+8.83 GB → 6.24 GB (−29.3%). Peak VRAM is constant across reps (stdev 0):
+warm 6.59 GB → 6.46 GB, cold 6.30 GB → 6.19 GB. No growth trend across the
+25+ generations per child.
+
+Generation (warm, n=25 per scenario, medians): long-prefix repeat TTFT
+720.5 ms → 45.1 ms (−93.7%, 2,318 cached tokens); long-first decode
+23.3 → 45.3 tok/s (+94%, prompt-echoing workload); repeat-code decode
+23.4 → 40.2 tok/s (+72%); coding decode +37% (12-token outputs, noisy);
+tool-use decode +41%. Greedy output hashes identical baseline-vs-optimized
+for every scenario, phase, and rep. Concurrent 4×short wall: 2.73 s → 1.60 s
+medians (−41.6%, no errors) — the optimized path serializes generation by
+design and is still faster than baseline thread thrashing.
+
+### 8.2 Prompt-lookup ablation and default
+
+Repeat-code decode (optimized, n=10 per value): lookup 0 → 23.7 tok/s,
+3 → 34.6, **5 → 40.9**, 8 → 42.2. Default 5 retained: 8 adds only +3.3% over
+5 on the most favourable workload while wasting more verify compute when
+drafts miss; 5 captures nearly all of the gain. Prefix ablation TTFT
+(long repeat): off 752 ms vs on 45 ms.
+
+### 8.3 Transformers compatibility matrix
+
+Validated with a real model (`Qwen/Qwen2.5-0.5B-Instruct`, CPU):
+Transformers **4.57.6** and **5.27.1** (torch 2.16.0+cpu) pass the full
+`validate_cpu.py` suite; **5.24.1** additionally validated on T4 (3B).
+4.45–4.56 were not executed (same API family as 4.57.6 for the used
+surfaces); the enforced floor is ≥4.45 (`validate_transformers_version` at
+load, clear error below it) with the remote installer pinned
+`transformers>=4.45,<6`.
+
+Critical fix found by 4.x validation: the original ≤4 suffix-only feed
+throws `IndexError` inside `generate` on 4.57.6. Full-`input_ids` +
+`past_key_values` feeding (internally sliced) works identically on 4.57.6
+and 5.x, so the agent now uses full-ids feeding unconditionally and the
+suffix path was deleted rather than patched around.
+
+### 8.4 CPU validation (correctness gate, not speed)
+
+`validate_cpu.py`, real Qwen2.5-0.5B-Instruct on CPU (Windows host):
+all 21 checks pass on both versions — prompt-lookup greedy equality
+(0/3/5/8), prefix-hit equality (514 cached tokens), prefix-mismatch
+invalidation, same-prefix/different-conversation isolation (489 cached,
+output equal to its own baseline), multi-turn followup equality,
+cancellation mid-generation + next request unaffected, two concurrent
+requests equal to sequential baselines, tool-call structure equality with
+lookup on/off, stop-sequence handling, sampled completion, cache bounded.
+
+### 8.5 Hardening from validation
+
+- Cross-platform RAM measurement (`total_ram_bytes`): Unix `sysconf`,
+  Windows `GlobalMemoryStatusEx`. This fixes the pre-existing Windows-only
+  test failure at its root (RAM was unmeasurable on Windows, so the
+  `MIN_RAM=1` phase failed); the test is unchanged and now passes on
+  Windows, Linux CI (3.10/3.12) green. Not worsened by this PR — it failed
+  identically on unmodified `main` in this environment.
+- `FairGenerationLock`: FIFO ticket lock replacing `threading.Lock`;
+  a request cancelled while waiting aborts with an error event instead of
+  generating. Unit-tested for FIFO order and cancel-while-waiting.
+- Prefix-cache length guard: a cache whose actual sequence length does not
+  match the stored token ids (e.g. generation halted mid-prefill) is never
+  stored or reused. This closes the partial-cache-after-cancellation hole.
+
+Known limitation: there is still no model-unload/shutdown API, so "shutdown
+during pending work" reduces to process exit; queued requests then die with
+the process. Generation is deliberately serialized — no concurrent GPU
+generation is claimed.
+
 ## 7. Commits
 
 - `b57a532` test(perf): add reproducible inference benchmark harness
@@ -237,15 +338,21 @@ remote environment installs latest `<6`, i.e. 5.x).
 - `e4e14d5` fix(runtime): slice KV cache layers instead of crop() for prefix reuse
 - `19d424f` fix(runtime): handle Transformers 5.x cache crop semantics
 - `5036a61` fix(runtime): feed full ids with past cache on Transformers 5.x
-- final commit: this report + `t4-results.json`
+- `fd015ca` docs(perf): report measured T4 results for inference performance 2.0
+- `1291b76` fix(runtime): cross-platform RAM check, fair generation lock, prefix cache length guard
+- `654a067` test(perf): repeated-measurement T4 driver and real-model CPU validation
+- `4a3528a` test(perf): free cold benchmark cache between repetitions
+- `5f31c8f` test(perf): add repeated T4 benchmark validation (5 reps, alternating order)
+- `383f002` fix(runtime): use full-ids past-cache feeding on all Transformers versions, enforce >=4.45
+- final commit: validation addendum + CPU validation artifacts
 
-Tests: 214 passed, 4 skipped, 1 pre-existing Windows-only failure
-(`test_check_resource_env_rejects_insufficient_ram_and_vram`, also failing on
-unmodified `main` in this environment). New tests extend
-`tests/test_remote_agent.py` (prefix cache store/lookup/isolation, crop
-semantics for both API generations, legacy tuple crop, load kwargs,
-generate-options gating, cache-feed selection by major version).
+Tests: 218 passed, 4 skipped, 0 failed (the former Windows-only failure is
+fixed, see §8.5). New tests extend `tests/test_remote_agent.py` (prefix
+cache store/lookup/isolation, crop semantics for both API generations,
+legacy tuple crop, load kwargs, generate-options gating, fair-lock FIFO
+and cancel-while-waiting, cache length guard, transformers version floor).
 
-Cleanup: Colab session `freehost-perf2` stopped after benchmarking; no
-tunnels or VM processes left running by this work (the VM is ephemeral);
-local background installer processes terminated.
+Cleanup: Colab sessions `freehost-perf2` (first campaign) and
+`freehost-perf2-r3` (repeated campaign; `freehost-perf2-r2` died mid-run
+server-side) were stopped or expired; verified no active sessions remain.
+No tunnels or VM processes left running by this work.
