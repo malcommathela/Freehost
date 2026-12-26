@@ -7,6 +7,10 @@ import pytest
 from freehost.remote import RemoteInference, iter_sse
 
 
+TEST_TOKEN = "example-token-0123456789abcdef"
+TEST_TOKEN_VALUE = "example-token-value-0123456789abcdef"
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -14,7 +18,7 @@ def run(coro):
 def test_client_ignores_environment_proxy_settings():
     remote = RemoteInference(
         base_url="http://127.0.0.1:18080",
-        token="secret-token",
+        token=TEST_TOKEN,
         model="remote/model",
         model_id="public-model",
     )
@@ -59,7 +63,7 @@ def test_stream_chat_sends_bearer_and_parses_chunks():
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             remote = RemoteInference(
                 base_url="http://test",
-                token="secret-token",
+                token=TEST_TOKEN,
                 model="remote/model",
                 model_id="public-model",
                 client=client,
@@ -68,7 +72,7 @@ def test_stream_chat_sends_bearer_and_parses_chunks():
 
     chunks = run(scenario())
     assert chunks[0]["choices"][0]["delta"]["content"] == "hello"
-    assert seen["authorization"] == "Bearer secret-token"
+    assert seen["authorization"] == f"Bearer {TEST_TOKEN}"
     assert seen["body"]["stream"] is True
 
 
@@ -82,7 +86,7 @@ def test_remote_error_is_mapped_without_echoing_token():
         ) as client:
             remote = RemoteInference(
                 base_url="http://test",
-                token="secret-token",
+                token=TEST_TOKEN,
                 model="remote/model",
                 model_id="public-model",
                 client=client,
@@ -92,14 +96,14 @@ def test_remote_error_is_mapped_without_echoing_token():
     with pytest.raises(Exception) as raised:
         run(scenario())
     assert "rejected the bearer token" in str(raised.value)
-    assert "secret-token" not in str(raised.value)
+    assert TEST_TOKEN not in str(raised.value)
 
 
 def test_remote_error_detail_redacts_token_and_hf_token():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             500,
-            json={"detail": "boom secret-token-value hf_AbCdEfGh12345678"},
+            json={"detail": f"boom {TEST_TOKEN_VALUE} hf_AbCdEfGh12345678"},
         )
 
     async def scenario():
@@ -108,7 +112,7 @@ def test_remote_error_detail_redacts_token_and_hf_token():
         ) as client:
             remote = RemoteInference(
                 base_url="http://test",
-                token="secret-token-value",
+                token=TEST_TOKEN_VALUE,
                 model="remote/model",
                 model_id="public-model",
                 client=client,
@@ -117,7 +121,7 @@ def test_remote_error_detail_redacts_token_and_hf_token():
 
     with pytest.raises(Exception) as raised:
         run(scenario())
-    assert "secret-token-value" not in str(raised.value)
+    assert TEST_TOKEN_VALUE not in str(raised.value)
     assert "hf_AbCdEfGh12345678" not in str(raised.value)
     assert "<redacted>" in str(raised.value)
 

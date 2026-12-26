@@ -214,6 +214,7 @@ def test_doctor_fails_without_colab_cli(monkeypatch, tmp_path, capsys):
 
 
 TEST_KEY = "test-api-key-0123456789abcdef"
+TEST_GENERATED_KEY = "test-generated-key-0123456789abcdef"
 
 
 def test_configure_opencode_merges_preserves_and_backs_up(tmp_path):
@@ -348,9 +349,9 @@ def test_configure_opencode_uses_settings_key_and_normalizes_localhost(tmp_path)
 
 def test_configure_opencode_prefers_server_env_key_over_generated_key(tmp_path):
     config_dir = tmp_path / "opencode"
-    settings = Settings(api_key="env-key-0123456789abcdef")
-    main.configure_opencode(settings, config_dir, None, api_key="generated-key-0123456789")
-    assert (config_dir / "freehost-api-key").read_text() == "env-key-0123456789abcdef"
+    settings = Settings(api_key=TEST_KEY)
+    main.configure_opencode(settings, config_dir, None, api_key=TEST_GENERATED_KEY)
+    assert (config_dir / "freehost-api-key").read_text() == TEST_KEY
 
 
 def test_write_opencode_api_key_tightens_permissions_on_unchanged_file(tmp_path):
@@ -918,7 +919,7 @@ def test_ensure_ready_command_launches_real_mock_server(tmp_path, monkeypatch):
 
 
 def status_settings(**overrides):
-    return Settings(runtime="colab", api_key="supersecretvalue123", **overrides)
+    return Settings(runtime="colab", api_key=TEST_KEY, **overrides)
 
 
 def test_status_not_running_without_colab(tmp_path, monkeypatch, capsys):
@@ -928,7 +929,7 @@ def test_status_not_running_without_colab(tmp_path, monkeypatch, capsys):
     assert rc == 1
     assert "not running" in out
     assert "qwen2.5-3b-instruct" in out
-    assert "supersecretvalue123" not in out
+    assert TEST_KEY not in out
 
 
 def test_status_json_ready_redacts_secrets(tmp_path, monkeypatch, capsys):
@@ -943,7 +944,7 @@ def test_status_json_ready_redacts_secrets(tmp_path, monkeypatch, capsys):
         "model": "qwen2.5-3b-instruct",
         "precision": "fp16",
         "session": "freehost",
-        "error": "failed with supersecretvalue123 inside",
+        "error": f"failed with {TEST_KEY} inside",
         "error_category": "tunnel",
         "recovery_error": None,
         "recovering": False,
@@ -963,7 +964,7 @@ def test_status_json_ready_redacts_secrets(tmp_path, monkeypatch, capsys):
     assert data["model"]["precision"] == "fp16"
     assert data["hardware"]["gpu"] == "Tesla T4"
     assert data["cache"] == {"cache_bytes": 123, "disk_free_bytes": 456}
-    assert "supersecretvalue123" not in out
+    assert TEST_KEY not in out
     assert "<redacted>" in data["error"]
 
 
@@ -1015,10 +1016,10 @@ def test_status_states_starting_recovering_degraded_failed(tmp_path, monkeypatch
 
 def test_status_wrong_service_does_not_echo_foreign_payload(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("FREEHOST_CONFIG_DIR", str(tmp_path))
-    foreign = {"hello": "world", "leak": "supersecretvalue123"}
+    foreign = {"hello": "world", "leak": TEST_KEY}
     rc = main.run_status(status_settings(), probe=lambda s: ("wrong", foreign))
     out = capsys.readouterr().out
     assert rc == 1
     assert "not FreeHost" in out
     assert "world" not in out
-    assert "supersecretvalue123" not in out
+    assert TEST_KEY not in out

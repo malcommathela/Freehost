@@ -8,6 +8,9 @@ from freehost.config import Settings
 from freehost.errors import RuntimeUnavailable
 
 
+TEST_API_KEY = "example-api-key-0123456789abcdef"
+
+
 class FakeRuntime:
     name = "freehost-test"
 
@@ -484,7 +487,7 @@ def keyed_client():
         runtime="colab",
         model="remote/model",
         model_id="freehost-test",
-        api_key="topsecretkey123",
+        api_key=TEST_API_KEY,
     )
     return TestClient(create_app(settings, runtime=FakeRuntime()))
 
@@ -499,11 +502,11 @@ def test_api_key_required_when_configured():
         headers={"Authorization": "Bearer wrong"},
     )
     assert wrong.status_code == 401
-    assert "topsecretkey123" not in wrong.text
+    assert TEST_API_KEY not in wrong.text
     ok = client.post(
         "/v1/chat/completions",
         json=payload,
-        headers={"Authorization": "Bearer topsecretkey123"},
+        headers={"Authorization": f"Bearer {TEST_API_KEY}"},
     )
     assert ok.status_code == 200
     assert client.get("/v1/models").status_code == 401
@@ -521,7 +524,7 @@ def test_api_key_accepts_x_api_key_for_anthropic():
     ok = client.post(
         "/v1/messages",
         json=payload,
-        headers={"x-api-key": "topsecretkey123"},
+        headers={"x-api-key": TEST_API_KEY},
     )
     assert ok.status_code == 200
 
